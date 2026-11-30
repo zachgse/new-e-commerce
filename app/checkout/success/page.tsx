@@ -1,0 +1,120 @@
+import { Suspense } from "react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { CircleCheck, Clock, Receipt, ShoppingBag, TriangleAlert } from "lucide-react";
+import { AutoRefresh } from "@/components/orders/auto-refresh";
+import { buttonClasses } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ClearCartOnMount } from "@/components/checkout/clear-cart-on-mount";
+import { PAYMENT_METHOD_LABEL } from "@/features/orders/labels";
+import { getOrderDetail } from "@/features/orders/services/order-queries";
+import { requireUserPage } from "@/lib/auth/session";
+import { db } from "@/lib/db/client";
+import { NotFoundError } from "@/lib/errors";
+import { formatPHP } from "@/lib/utils/format";
+
+export const metadata: Metadata = { title: "Order confirmed" };
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
+  const sp = await searchParams;
+  const orderId = Array.isArray(sp.order) ? sp.order[0] : sp.order;
+  if (!orderId) notFound();
+  const user = await requireUserPage(`/checkout/success?order=${encodeURIComponent(orderId)}`);
+
+  let order;
+  try {
+    order = await getOrderDetail(db, user, orderId);
+  } catch (err) {
+    if (err instanceof NotFoundError) notFound();
+    throw err;
+  }
+
+  // The browser landing here proves nothing about payment. Only the verified
+  // webhook (or an admin) sets payment_status = paid; we just display it.
+  const isStripe = order.paymentMethod === "stripe";
+  const processing = isStripe && order.paymentStatus === "unpaid" && order.status !== "cancelled";
+  const paymentFailed = isStripe && order.paymentStatus === "failed";
+
+  let heading = "Thank you! Your order is placed.";
+  let body = "We have received your order and will start preparing it soon. Pay in cash on delivery.";
+  let Icon = CircleCheck;
+  if (order.status === "cancelled") {
+    heading = "This order was cancelled.";
+    body = "The items were returned to stock. If you paid by card, a refund will be arranged.";
+    Icon = TriangleAlert;
+  } else if (processing) {
+    heading = "Payment processing";
+    body = "We are waiting for Stripe to confirm your payment. This page updates automatically.";
+    Icon = Clock;
+  } else if (paymentFailed) {
+    heading = "Your payment did not go through";
+    body = "The order is still held for you. Please contact us or place a new order.";
+    Icon = TriangleAlert;
+  } else if (isStripe && order.paymentStatus === "paid") {
+    body = "Your payment was received. We will start preparing your order soon.";
+  }
+
+  return (
+    <div className="mx-auto flex max-w-xl flex-col items-center gap-4 text-center">
+      {order.status !== "cancelled" ? <ClearCartOnMount /> : null}
+      {processing ? <AutoRefresh /> : null}
+      <Icon aria-hidden className="size-16 text-brand" strokeWidth={1.5} />
+      <h1 className="text-3xl font-bold" role="status">
+        {heading}
+      </h1>
+      <p className="text-ink-muted">{body}</p>
+      <dl className="mt-2 grid w-full grid-cols-2 gap-y-2 rounded-md border border-line p-4 text-left text-sm">
+        <dt className="text-ink-muted">Order number</dt>
+        <dd className="text-right font-semibold">{order.orderNumber}</dd>
+        <dt className="text-ink-muted">Total</dt>
+        <dd className="text-right font-semibold">{formatPHP(order.totalCents)}</dd>
+        <dt className="text-ink-muted">Payment</dt>
+        <dd className="text-right">{PAYMENT_METHOD_LABEL[order.paymentMethod]}</dd>
+        <dt className="text-ink-muted">Confirmation sent to</dt>
+        <dd className="text-right break-all">{order.contactEmail}</dd>
+      </dl>
+      {user.isAnonymous ? (
+        <p className="text-sm text-ink-muted">
+          Keep your order number to track this order, or{" "}
+          <Link href={`/signup?next=/orders/${order.id}`} className="underline hover:text-brand">
+            create an account
+          </Link>
+          .
+        </p>
+      ) : null}
+      <div className="mt-2 flex flex-wrap justify-center gap-2">
+        <Link href={`/orders/${order.id}`} className={buttonClasses()}>
+          <Receipt aria-hidden className="size-4" />
+          View order
+        </Link>
+        <Link href="/products" className={buttonClasses({ variant: "outline" })}>
+          <ShoppingBag aria-hidden className="size-4" />
+          Continue shopping
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmationSkeleton() {
+  return (
+    <div className="mx-auto flex max-w-xl flex-col items-center gap-4" aria-hidden>
+      <Skeleton className="size-16 rounded-full" />
+      <Skeleton className="h-9 w-72" />
+      <Skeleton className="h-40 w-full" />
+    </div>
+  );
+}
+
+export default function CheckoutSuccessPage(props: { searchParams: SearchParams }) {
+  return (
+    <div className="mx-auto w-full max-w-3xl px-6 py-12 sm:px-10">
+      <Suspense fallback={<ConfirmationSkeleton />}>
+        <Confirmation searchParams={props.searchParams} />
+      </Suspense>
+    </div>
+  );
+}

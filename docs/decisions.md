@@ -1,0 +1,76 @@
+# Confirmed Decisions
+
+Resolves `requirements.md` §9 and the `plan.md` vs `docs/` conflicts listed in
+`CLAUDE.md`. Confirmed by the project owner on 2026-12-01. Where this file and
+`plan.md` disagree, this file wins.
+
+| # | Topic | Decision |
+|---|---|---|
+| D1 | Application model | Both: customer storefront **and** admin dashboard. |
+| D2 | Database | **PostgreSQL** (Docker for local dev) with **Drizzle ORM** + `drizzle-kit` migrations. Tests run against **PGlite** (in-process Postgres) so no server is needed. |
+| D3 | Authentication | **Better Auth**, email + password (hashed by Better Auth), sessions in Postgres. Social providers may be added later. |
+| D4 | Payments | **Both cash on delivery (COD) and Stripe Checkout.** Customer picks at checkout. Stripe is optional at runtime: if `STRIPE_SECRET_KEY` is unset, only COD is offered. Orders are only marked `paid` by the verified Stripe webhook or by an admin. |
+| D5 | Shipping | Manual. Flat shipping fee from config (`SHIPPING_FLAT_FEE`, default 0). No courier integration. |
+| D6 | Stock deduction | **At order submission**, in the same transaction that creates the order and items. Cancellation restores stock exactly once. An unpaid Stripe order whose session expires is cancelled (and restocked) by the webhook. |
+| D7 | Money | `DECIMAL(12,2)` columns in the database (as `database.md`). Application code converts to **integer cents** for all arithmetic; never JavaScript floating point. |
+| D8 | Order status model | `database.md`: `status` = `pending \| processing \| shipped \| delivered \| cancelled`; separate `payment_status` = `unpaid \| paid \| failed \| refunded \| partially_refunded`. `plan.md`'s `paid/purchased` statuses are rejected. |
+| D9 | Categories | String field on `products` (as `database.md`). No categories table. |
+| D10 | Image storage | Local disk (`storage/uploads`, outside `public/`, served by `app/media/[...path]/route.ts` at `/media/products/<uuid>.<ext>`) behind a storage interface; S3/R2/Blob can be added as another adapter. DB stores only the URL/path. Seed images live in `public/seed/`. |
+| D11 | Guest checkout | **Allowed.** A guest gets a Better Auth *anonymous* user record, so every order still has a `user_id` (ORD-03). The order stores a `contact_email`. Guests can view their order by order number + email. When a guest signs up, their anonymous orders move to the new account. |
+
+## Allowed order status transitions
+
+```
+pending    -> processing | cancelled
+processing -> shipped    | cancelled
+shipped    -> delivered
+delivered  -> (terminal)
+cancelled  -> (terminal)
+```
+
+Customers may cancel their own order only while it is `pending`.
+Admins may perform any transition above.
+
+## Allowed payment status transitions (admin, manual)
+
+```
+unpaid             -> paid | failed
+failed             -> paid | unpaid
+paid               -> refunded | partially_refunded
+partially_refunded -> refunded
+refunded           -> (terminal)
+```
+
+Setting the same status is a no-op. The Stripe webhook may only move
+`unpaid | failed -> paid` (after verifying amount and currency) and
+`unpaid -> failed`. An expired Stripe Checkout session cancels a still
+`pending` + `unpaid` order and restores its stock once. Implemented in
+`features/orders/payment-transitions.ts`.
+
+## Order lifecycle notes
+
+- Guests look up an order at `/orders/lookup` with order number + contact
+  email; both must match and failures are generic.
+- If a Stripe session cannot be created at checkout, the order is cancelled
+  by the system and its stock restored; the customer may retry or choose COD.
+- COD orders are marked `paid` manually by an admin.
+- Requesting the order's current status again is an idempotent no-op (same
+  as payment status). Cancelling a cancelled order is a no-op that never
+  restores stock twice.
+- A Stripe payment that arrives after the order was cancelled is still
+  recorded as `paid` (the money was received) with a history note telling an
+  admin to refund it.
+- Dashboard revenue = sum of `total_amount` for orders with
+  `payment_status = 'paid'` and `status <> 'cancelled'`.
+- An unpaid Stripe order can be resumed from `/orders/[id]` ("Pay now") while
+  its Checkout session is still open. The cart is cleared only once the order
+  is confirmed (COD) or on the success page (Stripe).
+- Guest order lookup is rate limited (per IP and per order number).
+- Uploaded images are stored outside `public/` and served by a route handler,
+  because files added to `public/` after build are not reliably served.
+
+## Deferred (out of scope for this release)
+
+Courier/tracking numbers, real-time push updates, KPI charts beyond simple
+counts/sums, banners/categories management, newsletter persistence (the Join
+form shows a success toast only), multiple images per product.

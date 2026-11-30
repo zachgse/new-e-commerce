@@ -1,0 +1,52 @@
+// Single source of truth for status/enum-like values (docs/decisions.md D4, D8).
+// Pure module: shared by server and client code. Schema CHECKs reference these.
+
+export const ORDER_STATUSES = [
+  "pending",
+  "processing",
+  "shipped",
+  "delivered",
+  "cancelled",
+] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+export const PAYMENT_STATUSES = [
+  "unpaid",
+  "paid",
+  "failed",
+  "refunded",
+  "partially_refunded",
+] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+export const PAYMENT_METHODS = ["cod", "stripe"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PRODUCT_STATUSES = ["active", "inactive", "archived"] as const;
+export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
+
+export const USER_ROLES = ["admin", "customer"] as const;
+export type UserRole = (typeof USER_ROLES)[number];
+
+export const USER_STATUSES = ["active", "inactive"] as const;
+export type UserStatus = (typeof USER_STATUSES)[number];
+
+/** Allowed order status transitions (decisions.md). */
+export const ORDER_STATUS_TRANSITIONS: Readonly<
+  Record<OrderStatus, readonly OrderStatus[]>
+> = {
+  pending: ["processing", "cancelled"],
+  processing: ["shipped", "cancelled"],
+  shipped: ["delivered"],
+  delivered: [],
+  cancelled: [],
+};
+
+export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
+  return ORDER_STATUS_TRANSITIONS[from].includes(to);
+}
+
+/** Statuses from which a customer may cancel their own order. */
+export const CUSTOMER_CANCELLABLE_STATUSES: readonly OrderStatus[] = [
+  "pending",
+];

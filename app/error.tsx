@@ -1,0 +1,31 @@
+"use client";
+
+import { useEffect } from "react";
+import Link from "next/link";
+import { buttonClasses } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
+
+export default function Error({
+  error,
+  retry,
+}: {
+  error: unknown;
+  retry: () => void;
+}) {
+  useEffect(() => {
+    // Logged for debugging only; the UI never shows details (NFR-09).
+    console.error(error);
+  }, [error]);
+
+  return (
+    <ErrorState
+      className="min-h-[50dvh]"
+      onRetry={retry}
+      action={
+        <Link href="/" className={buttonClasses({ variant: "outline" })}>
+          Go home
+        </Link>
+      }
+    />
+  );
+}

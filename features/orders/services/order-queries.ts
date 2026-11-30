@@ -1,0 +1,241 @@
+import "server-only";
+import { UUID_RE } from "@/lib/utils/uuid";
+import type { Database } from "@/lib/db/client";
+import { assertAdminActor } from "@/lib/auth/assert-admin";
+import type { Order } from "@/lib/db/schema";
+import {
+  CUSTOMER_CANCELLABLE_STATUSES,
+  ORDER_STATUSES,
+  type OrderStatus,
+  type PaymentMethod,
+  type PaymentStatus,
+} from "@/lib/domain/constants";
+import { toCents } from "@/lib/domain/money";
+import { ConflictError, NotFoundError } from "@/lib/errors";
+import {
+  adminOrderQuerySchema,
+  guestLookupSchema,
+  quoteCartSchema,
+  type AdminOrderQuery,
+  type QuoteCartInput,
+  type GuestLookupInput,
+} from "../schemas";
+import type {
+  AdminOrderRowDto,
+  CartQuote,
+  OrderDetailDto,
+  OrderStats,
+  OrderSummaryDto,
+  Paginated,
+} from "../types";
+import {
+  findOrderByNumberAndEmail,
+  getActiveProductsByIds,
+  getHistoryForOrder,
+  getItemsForOrder,
+  getOrderById,
+  getOrderStatsRow,
+  listOrdersAdmin,
+  listOrdersByUser,
+  type OrderListRow,
+} from "../repositories/order-repository";
+
+export const ORDERS_PAGE_SIZE = 10;
+export const ADMIN_ORDERS_PAGE_SIZE = 20;
+
+
+export type OrderViewer = { id: string; role: "admin" | "customer" };
+
+function toSummary(r: OrderListRow): OrderSummaryDto {
+  return {
+    id: r.id,
+    orderNumber: r.orderNumber,
+    status: r.status as OrderStatus,
+    paymentStatus: r.paymentStatus as PaymentStatus,
+    paymentMethod: r.paymentMethod as PaymentMethod,
+    totalCents: toCents(r.totalAmount),
+    itemCount: r.itemCount,
+    createdAt: r.createdAt.toISOString(),
+  };
+}
+
+function paginate<T>(items: T[], total: number, page: number, pageSize: number): Paginated<T> {
+  return { items, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
+}
+
+const clampPage = (p: number) => (Number.isFinite(p) && p >= 1 ? Math.floor(p) : 1);
+
+export async function listOrdersForUser(
+  db: Database,
+  userId: string,
+  page = 1,
+): Promise<Paginated<OrderSummaryDto>> {
+  const p = clampPage(page);
+  const { rows, total } = await listOrdersByUser(db, userId, ORDERS_PAGE_SIZE, (p - 1) * ORDERS_PAGE_SIZE);
+  return paginate(rows.map(toSummary), total, p, ORDERS_PAGE_SIZE);
+}
+
+async function buildDetail(
+  db: Database,
+  order: Order,
+  flags: { customerCanCancel: boolean; viewerIsAdmin: boolean },
+): Promise<OrderDetailDto> {
+  const [items, history] = await Promise.all([
+    getItemsForOrder(db, order.id),
+    getHistoryForOrder(db, order.id),
+  ]);
+  return {
+    id: order.id,
+    orderNumber: order.orderNumber,
+    status: order.status as OrderStatus,
+    paymentStatus: order.paymentStatus as PaymentStatus,
+    paymentMethod: order.paymentMethod as PaymentMethod,
+    totalCents: toCents(order.totalAmount),
+    itemCount: items.reduce((n, i) => n + i.quantity, 0),
+    createdAt: order.createdAt.toISOString(),
+    contactEmail: order.contactEmail,
+    subtotalCents: toCents(order.subtotal),
+    shippingFeeCents: toCents(order.shippingFee),
+    discountCents: toCents(order.discountAmount),
+    shipping: {
+      name: order.shippingName,
+      phone: order.shippingPhone,
+      address: order.shippingAddress,
+    },
+    notes: order.notes,
+    items: items.map((i) => ({
+      id: i.id,
+      productId: i.productId,
+      name: i.productName,
+      image: i.productImage,
+      unitPriceCents: toCents(i.unitPrice),
+      quantity: i.quantity,
+      lineTotalCents: toCents(i.lineTotal),
+    })),
+    history: history.map((h) => ({
+      status: h.status as OrderStatus,
+      note: h.note,
+      createdAt: h.createdAt.toISOString(),
+    })),
+    ...flags,
+  };
+}
+
+/** Owner or admin only. Anyone else gets NotFound (never reveals existence, AUTH-04). */
+export async function getOrderDetail(
+  db: Database,
+  viewer: OrderViewer,
+  orderId: string,
+): Promise<OrderDetailDto> {
+  if (!UUID_RE.test(orderId)) throw new NotFoundError();
+  const order = await getOrderById(db, orderId);
+  const isAdmin = viewer.role === "admin";
+  if (!order || (!isAdmin && order.userId !== viewer.id)) throw new NotFoundError();
+  return buildDetail(db, order, {
+    customerCanCancel:
+      order.userId === viewer.id &&
+      CUSTOMER_CANCELLABLE_STATUSES.includes(order.status as OrderStatus),
+    viewerIsAdmin: isAdmin,
+  });
+}
+
+/** Guest lookup: order number AND contact email must match (D11). Generic not-found. */
+export async function lookupGuestOrder(
+  db: Database,
+  input: GuestLookupInput,
+): Promise<OrderDetailDto> {
+  const parsed = guestLookupSchema.safeParse(input);
+  if (!parsed.success) throw new NotFoundError("We could not find an order with those details.");
+  const order = await findOrderByNumberAndEmail(db, parsed.data.orderNumber, parsed.data.email);
+  if (!order) throw new NotFoundError("We could not find an order with those details.");
+  return buildDetail(db, order, { customerCanCancel: false, viewerIsAdmin: false });
+}
+
+/** Current price/stock of active products for the checkout review (display only). */
+export async function quoteCart(db: Database, rawInput: QuoteCartInput): Promise<CartQuote> {
+  const { items } = quoteCartSchema.parse(rawInput);
+  const rows = await getActiveProductsByIds(db, [...new Set(items.map((i) => i.productId))]);
+  return {
+    lines: rows.map((p) => ({
+      productId: p.id,
+      name: p.name,
+      image: p.image,
+      slug: p.slug,
+      unitPriceCents: toCents(p.amount),
+      stock: p.stock,
+    })),
+  };
+}
+
+/**
+ * The order a customer may still pay online ("Pay now"): owner only, Stripe,
+ * pending, unpaid/failed, with a stored session. Anything else is NotFound
+ * (not the owner) or Conflict (no longer payable).
+ */
+export async function getPayableStripeOrder(
+  db: Database,
+  userId: string,
+  orderId: string,
+): Promise<{ orderId: string; sessionId: string }> {
+  if (!UUID_RE.test(orderId)) throw new NotFoundError();
+  const order = await getOrderById(db, orderId);
+  if (!order || order.userId !== userId) throw new NotFoundError();
+  if (
+    order.paymentMethod !== "stripe" ||
+    order.status !== "pending" ||
+    (order.paymentStatus !== "unpaid" && order.paymentStatus !== "failed") ||
+    !order.stripeSessionId
+  ) {
+    throw new ConflictError("This order can no longer be paid online.");
+  }
+  return { orderId: order.id, sessionId: order.stripeSessionId };
+}
+
+// -------------------------------------------------------------------- admin
+
+export async function listOrders(
+  db: Database,
+  admin: OrderViewer & { status?: string },
+  rawQuery: AdminOrderQuery = {},
+): Promise<Paginated<AdminOrderRowDto>> {
+  assertAdminActor(admin);
+  const q = adminOrderQuerySchema.parse(rawQuery);
+  const { rows, total } = await listOrdersAdmin(
+    db,
+    {
+      status: q.status,
+      paymentStatus: q.paymentStatus,
+      q: q.q || undefined,
+      from: q.from,
+      to: q.to,
+    },
+    ADMIN_ORDERS_PAGE_SIZE,
+    (q.page - 1) * ADMIN_ORDERS_PAGE_SIZE,
+  );
+  return paginate(
+    rows.map((r) => ({ ...toSummary(r), contactEmail: r.contactEmail, shippingName: r.shippingName })),
+    total,
+    q.page,
+    ADMIN_ORDERS_PAGE_SIZE,
+  );
+}
+
+export async function getOrderStats(
+  db: Database,
+  admin: OrderViewer & { status?: string },
+): Promise<OrderStats> {
+  assertAdminActor(admin);
+  const row = await getOrderStatsRow(db);
+  const countsByStatus = Object.fromEntries(ORDER_STATUSES.map((s) => [s, 0])) as Record<
+    OrderStatus,
+    number
+  >;
+  for (const r of row.byStatus) countsByStatus[r.status as OrderStatus] = r.n;
+  return {
+    countsByStatus,
+    totalOrders: Object.values(countsByStatus).reduce((a, b) => a + b, 0),
+    revenueCents: toCents(row.revenue),
+    ordersToday: row.today,
+    ordersThisWeek: row.week,
+  };
+}

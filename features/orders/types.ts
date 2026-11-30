@@ -1,0 +1,117 @@
+// UI-safe DTOs and shared order types. Pure module (client + server).
+// Money is integer cents; dates are ISO-8601 UTC strings.
+import type {
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+  UserRole,
+} from "@/lib/domain/constants";
+
+/** Who performs an order operation. `system` = webhooks/jobs (no user row). */
+export type OrderActor =
+  | { id: string; role: UserRole; status?: string }
+  | { id: null; role: "system" };
+
+export const SYSTEM_ACTOR = { id: null, role: "system" } as const satisfies OrderActor;
+
+export type OrderSummaryDto = {
+  id: string;
+  orderNumber: string;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
+  totalCents: number;
+  itemCount: number;
+  createdAt: string;
+};
+
+export type AdminOrderRowDto = OrderSummaryDto & {
+  contactEmail: string;
+  shippingName: string;
+};
+
+export type OrderItemDto = {
+  id: string;
+  productId: string;
+  name: string;
+  image: string | null;
+  unitPriceCents: number;
+  quantity: number;
+  lineTotalCents: number;
+};
+
+export type OrderHistoryDto = {
+  status: OrderStatus;
+  note: string | null;
+  createdAt: string;
+};
+
+export type OrderDetailDto = OrderSummaryDto & {
+  contactEmail: string;
+  subtotalCents: number;
+  shippingFeeCents: number;
+  discountCents: number;
+  shipping: { name: string; phone: string; address: string };
+  notes: string | null;
+  items: OrderItemDto[];
+  history: OrderHistoryDto[];
+  /** True when the viewer (owner) may cancel it themselves right now. */
+  customerCanCancel: boolean;
+  /** Admin-only flag set by getOrderDetail when the viewer is an admin. */
+  viewerIsAdmin: boolean;
+};
+
+export type Paginated<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+export type OrderStats = {
+  countsByStatus: Record<OrderStatus, number>;
+  totalOrders: number;
+  /** Sum of total_amount of paid, non-cancelled orders. */
+  revenueCents: number;
+  /** Created since 00:00 UTC today. */
+  ordersToday: number;
+  /** Created since 00:00 UTC Monday of the current week. */
+  ordersThisWeek: number;
+};
+
+export type PlaceOrderResult = {
+  orderId: string;
+  orderNumber: string;
+  totalCents: number;
+  paymentMethod: PaymentMethod;
+};
+
+export type PlaceOrderActionResult = PlaceOrderResult & {
+  /** Present for Stripe orders: redirect the browser here to pay. */
+  redirectUrl?: string;
+};
+
+export type CancelOrderResult = {
+  orderId: string;
+  status: "cancelled";
+  /** False when the order was already cancelled (idempotent no-op). */
+  changed: boolean;
+  /** True only when this call restored stock (once per order). */
+  stockRestored: boolean;
+};
+
+/** Current trusted data for one cart line (read-only; ORD-13 still applies at checkout). */
+export type QuoteLine = {
+  productId: string;
+  name: string;
+  image: string | null;
+  slug: string;
+  unitPriceCents: number;
+  stock: number;
+};
+
+/** Active products among the requested ids; inactive/missing ones are absent. */
+export type CartQuote = { lines: QuoteLine[] };
+
+export type ResumePaymentResult = { url: string };

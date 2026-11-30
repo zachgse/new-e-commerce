@@ -1,0 +1,242 @@
+# UI/UX Specification
+
+## 1. Overview
+
+### Purpose
+Define the visual structure and user experience
+of the Pasabuy e-commerce application.
+
+### Design Goals
+- Simple and intuitive shopping experience.
+- Easy product discovery.
+- Minimal and clean interface.
+- Consistent experience across devices.
+- Mobile first fully responsive User Interface.
+
+## 2. Global Layout
+
+### Color scheme
+- Primary color: white
+- Secondary color:  #7F534B
+
+### Text colors
+- Use black on primary color backgrounds
+- Use white on secondary color backgrounds
+
+### Header
+- Left: logo
+- Middle: Searchbar
+- Right: Cart & Login/Logout
+- Fixed-top
+
+### Footer
+- Secondary color as a background 
+- 3 column aligned center 
+- Social media links
+- Contact information
+
+### Global elements
+- Toast notifications
+- Modal dialogs and confirmations
+- State indicators (Loading,Error,Success,Empty)
+
+### Buttons
+- Background color is secondary color
+- rounded-md 
+- Add icons beside text
+- Hovers as cursor pointer
+
+## 3. Pages
+
+### 3.1 Homepage
+
+Route: /
+
+#### Layout
+- Header
+- Hero carousel
+- Trending products
+- Category slider
+- Big banner follow us 
+- Join section with input
+- Footer
+
+#### Header
+- Only in this specific route, apply a transition from a transparent background to color white after 30px scroll from top
+
+#### Hero carousel
+- Full-width banner
+- Four picture slides
+- Previous/next controls
+- Page indicator (small rectangular appearance)
+- Autoplay
+- Smooth transition
+
+#### Trending products 
+- 4 column 2 row layout of products 
+- Product card display (borderless)
+    - Product image
+    - Product name
+    - Product price
+- Add a load more/view more to see all products at the bottom of the section
+
+#### Category slider
+- Horizontal category slider
+- Category image and name
+- Moves the slider per 1 (remove 1, append new 1)
+
+#### Big banner
+- Section is titled "Follow us on instagram"
+- Full width image banner
+
+#### Join section with input
+- Section title with small description below
+- Add a form with email input and button beside
+
+### 3.2 Product listing
+
+Route: /products
+
+#### Layout
+- Header
+- Breadcrumb
+- Search/filter section
+- Product grid
+- Pagination 
+- Footer
+
+#### Filters
+- Category
+- Price range
+- Availability
+- Sorting
+
+#### Interactions
+- Filters update the product results.
+- Filter selections persist in URL parameters.
+- Clicking a product opens its detail page.
+
+### 3.3 Product Details
+
+Route: /products/[slug]
+
+#### Layout
+- Product image gallery.
+- Product information.
+- Price.
+- Stock availability.
+- Quantity selector.
+- Add to cart.
+- Related products.
+
+### 3.4 Checkout
+
+Route: /checkout
+
+#### Steps
+1. Review cart.
+2. Contact and shipping information.
+3. Payment.
+4. Order confirmation.
+
+#### Interactions
+- Update item quantities.
+- Remove cart items.
+- Validate shipping information.
+- Redirect to Stripe Checkout.
+
+### 3.5 Order Tracking
+
+Route: /orders/[id]
+
+#### Layout
+- Order information.
+- Order items.
+- Payment information.
+- Shipping information.
+- Order status timeline.
+
+#### Interactions
+- Real-time status updates.
+- Display courier and tracking number.
+
+### 3.6 Admin Dashboard
+
+Route: /admin
+
+#### Layout
+- Sidebar navigation.
+- Dashboard header.
+- KPI cards.
+- Sales charts.
+- Recent orders.
+
+## 4. Reusable UI Components
+
+### Product Card
+- Product image.
+- Product name.
+- Price.
+- Stock indicator.
+- Add to cart action.
+
+### Product Grid
+- Responsive grid layout.
+- Loading skeleton.
+- Empty state.
+
+### Modal Dialog
+- Overlay background.
+- Close button.
+- Esc key support.
+- Responsive sizing.
+
+### Cart Drawer
+- Slide-in panel.
+- Cart items.
+- Quantity controls.
+- Subtotal.
+- Checkout action.
+
+## 5. Interaction Guidelines
+
+### Navigation
+- Use Next.js navigation.
+- Maintain appropriate active states.
+
+### Modals
+- Support keyboard navigation.
+- Close on Escape.
+- Prevent background interaction.
+
+### Animations
+- Use consistent transitions.
+- Respect reduced-motion preferences.
+
+## 6. Responsive Behavior
+
+### Mobile
+- Collapsible navigation.
+- Single or two-column product grid.
+- Filter drawer.
+- Full-width checkout forms.
+
+### Tablet
+- Adaptive product grid.
+- Responsive navigation.
+
+### Desktop
+- Full navigation.
+- Sidebar filters.
+- Multi-column product grid.
+
+## 7. UI States
+
+Every data-driven component should account for:
+
+- Default state.
+- Loading state.
+- Empty state.
+- Error state.
+- Success state.
+- Disabled state.

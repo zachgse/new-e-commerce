@@ -1,0 +1,170 @@
+// Shared zod schemas for orders: used by the checkout form (client) and by the
+// server actions/services (one schema per input, AUTH-05/ORD-13). Pure module.
+// Client-sent prices are never part of these schemas (ORD-13).
+import { z } from "zod";
+import {
+  ORDER_STATUSES,
+  PAYMENT_METHODS,
+  PAYMENT_STATUSES,
+} from "@/lib/domain/constants";
+
+export const MAX_LINE_QUANTITY = 99;
+export const MAX_ORDER_LINES = 50;
+
+const PHONE_RE = /^[0-9+()\-\s.]{7,30}$/;
+
+export const shippingSchema = z.object({
+  name: z.string().trim().min(2, "Enter the recipient's name.").max(200, "Name is too long."),
+  phone: z
+    .string()
+    .trim()
+    .regex(PHONE_RE, "Enter a valid phone number (7-30 digits, + - ( ) allowed)."),
+  address: z
+    .string()
+    .trim()
+    .min(8, "Enter the full delivery address.")
+    .max(500, "Address is too long."),
+});
+
+export const contactEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(255, "Email is too long.")
+  .pipe(z.email("Enter a valid email address."));
+
+/** Contact + shipping step of the checkout form. */
+export const checkoutDetailsSchema = z.object({
+  contactEmail: contactEmailSchema,
+  shipping: shippingSchema,
+  notes: z
+    .string()
+    .trim()
+    .max(500, "Notes must be 500 characters or fewer.")
+    .optional()
+    .transform((v) => (v ? v : undefined)),
+});
+export type CheckoutDetails = z.input<typeof checkoutDetailsSchema>;
+
+const orderLineSchema = z.object({
+  productId: z.uuid("Invalid product."),
+  quantity: z
+    .number("Quantity must be a number.")
+    .int("Quantity must be a whole number.")
+    .min(1, "Quantity must be at least 1.")
+    .max(MAX_LINE_QUANTITY, `You can order at most ${MAX_LINE_QUANTITY} of one item.`),
+});
+
+export const createOrderSchema = z
+  .object({
+    items: z
+      .array(orderLineSchema)
+      .min(1, "Your cart is empty.")
+      .max(MAX_ORDER_LINES, `An order can have at most ${MAX_ORDER_LINES} items.`),
+    shipping: shippingSchema,
+    contactEmail: contactEmailSchema,
+    notes: z
+      .string()
+      .trim()
+      .max(500, "Notes must be 500 characters or fewer.")
+      .optional()
+      .transform((v) => (v ? v : undefined)),
+    paymentMethod: z.enum(PAYMENT_METHODS, "Choose a payment method."),
+    idempotencyKey: z.uuid("Invalid checkout attempt id."),
+  })
+  .transform((v, ctx) => {
+    // Merge duplicate product lines; the merged quantity must stay in range.
+    const merged = new Map<string, number>();
+    for (const line of v.items) {
+      merged.set(line.productId, (merged.get(line.productId) ?? 0) + line.quantity);
+    }
+    const items = [...merged].map(([productId, quantity]) => ({ productId, quantity }));
+    for (const line of items) {
+      if (line.quantity > MAX_LINE_QUANTITY) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["items"],
+          message: `You can order at most ${MAX_LINE_QUANTITY} of one item.`,
+        });
+        return z.NEVER;
+      }
+    }
+    return { ...v, items };
+  });
+export type CreateOrderInput = z.input<typeof createOrderSchema>;
+export type ParsedCreateOrder = z.output<typeof createOrderSchema>;
+
+export const orderIdSchema = z.object({ orderId: z.uuid("Invalid order.") });
+
+export const resumePaymentSchema = orderIdSchema;
+
+export const cancelOrderSchema = z.object({
+  orderId: z.uuid("Invalid order."),
+  reason: z.string().trim().max(300, "Reason is too long.").optional(),
+});
+export type CancelOrderInput = z.input<typeof cancelOrderSchema>;
+
+export const updateOrderStatusSchema = z.object({
+  orderId: z.uuid("Invalid order."),
+  status: z.enum(ORDER_STATUSES),
+  note: z.string().trim().max(300, "Note is too long.").optional(),
+});
+export type UpdateOrderStatusInput = z.input<typeof updateOrderStatusSchema>;
+
+export const updatePaymentStatusSchema = z.object({
+  orderId: z.uuid("Invalid order."),
+  paymentStatus: z.enum(PAYMENT_STATUSES),
+});
+export type UpdatePaymentStatusInput = z.input<typeof updatePaymentStatusSchema>;
+
+export const guestLookupSchema = z.object({
+  orderNumber: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(3, "Enter your order number.")
+    .max(50, "Order number is too long."),
+  email: contactEmailSchema,
+});
+export type GuestLookupInput = z.input<typeof guestLookupSchema>;
+
+/** Admin order list filters (URL params -> typed). */
+export const adminOrderQuerySchema = z.object({
+  status: z.enum(ORDER_STATUSES).optional(),
+  paymentStatus: z.enum(PAYMENT_STATUSES).optional(),
+  q: z.string().trim().max(100).optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  page: z.coerce.number().int().min(1).max(10_000).catch(1).default(1),
+});
+export type AdminOrderQuery = z.input<typeof adminOrderQuerySchema>;
+
+/**
+ * Per-line stock errors come back in `fieldErrors` keyed `items.<productId>`.
+ * The value is machine readable: "unavailable" (inactive/archived/missing) or
+ * "stock:<n>" (only n left). The checkout UI turns these into messages and
+ * lowers the line's max quantity.
+ */
+export const ITEM_ERROR_PREFIX = "items.";
+
+export type ItemError = { kind: "unavailable" } | { kind: "stock"; available: number };
+
+export function parseItemError(value: string): ItemError | null {
+  if (value === "unavailable") return { kind: "unavailable" };
+  const m = /^stock:(\d+)$/.exec(value);
+  return m ? { kind: "stock", available: Number(m[1]) } : null;
+}
+
+/** Live price/stock check for the checkout review step (no client prices). */
+export const quoteCartSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        productId: z.uuid("Invalid product."),
+        quantity: z.number().int().min(1).max(MAX_LINE_QUANTITY),
+      }),
+    )
+    .min(1)
+    .max(MAX_ORDER_LINES),
+});
+export type QuoteCartInput = z.input<typeof quoteCartSchema>;

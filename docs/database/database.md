@@ -1,0 +1,411 @@
+# Database Design
+
+## 1. Overview
+
+This document defines the database structure for a product and order
+management application. It covers products, users, orders, and order
+items.
+
+The design uses a **relational database model**. It is database-agnostic
+and can be adapted to PostgreSQL, MySQL, or another relational database.
+
+### Core entities
+
+-   **Users** -- customer and administrator accounts.
+-   **Products** -- items available for purchase and inventory tracking.
+-   **Orders** -- customer purchases and their overall status.
+-   **Order Items** -- individual products included in each order.
+
+## 2. Entity Relationships
+
+-   A user can create many orders.
+-   An order belongs to one user.
+-   An order contains one or more order items.
+-   Each order item references one product.
+-   A product can appear in many order items.
+-   Products belong to a category. The category can initially be stored
+    as a string on the product; a separate `categories` table can be
+    introduced if category management becomes necessary.
+
+``` text
+USERS
+  1 ──────── many ORDERS
+                  1
+                  │
+                  many
+              ORDER_ITEMS
+                  many
+                  │
+                  1
+               PRODUCTS
+```
+
+## 3. Tables
+
+### 3.1 `users`
+
+Stores customer and administrator account information. Authentication
+credentials should be handled by the application's authentication
+provider where possible. Do not store plaintext passwords.
+
+  Column         Type              Required Description
+  -------------- --------------- ---------- ------------------------
+  `id`           UUID / BIGINT          Yes Primary key
+  `first_name`   VARCHAR(100)           Yes User's first name
+  `last_name`    VARCHAR(100)           Yes User's last name
+  `email`        VARCHAR(255)           Yes Unique email address
+  `phone`        VARCHAR(30)             No Contact number
+  `role`         VARCHAR(20)            Yes `admin` or `customer`
+  `status`       VARCHAR(20)            Yes `active` or `inactive`
+  `created_at`   TIMESTAMP              Yes Account creation date
+  `updated_at`   TIMESTAMP              Yes Last update date
+
+**Constraints** - `id` is the primary key. - `email` must be unique. -
+`role` must be `admin` or `customer`. - `status` must be `active` or
+`inactive`.
+
+**Notes** - Store a normalized/lowercase email to avoid duplicate
+accounts caused by casing. - If using Firebase Authentication or another
+auth provider, store its user ID as the user record ID or in a unique
+`auth_provider_id` column. - Do not expose sensitive account information
+in customer-facing API responses.
+
+### 3.2 `products`
+
+Stores product details, pricing, and inventory information.
+
+  Column          Type              Required Description
+  --------------- --------------- ---------- -------------------------------------
+  `id`            UUID / BIGINT          Yes Primary key
+  `image`         TEXT                    No Product image URL or storage path
+  `name`          VARCHAR(255)           Yes Product name
+  `description`   TEXT                    No Product description
+  `category`      VARCHAR(100)           Yes Product category
+  `stock`         INTEGER                Yes Available inventory quantity
+  `amount`        DECIMAL(12,2)          Yes Unit price
+  `status`        VARCHAR(20)            Yes `active`, `inactive`, or `archived`
+  `created_at`    TIMESTAMP              Yes Product creation date
+  `updated_at`    TIMESTAMP              Yes Last update date
+
+**Constraints** - `id` is the primary key. - `stock` must be greater
+than or equal to `0`. - `amount` must be greater than or equal to `0`. -
+`status` must be `active`, `inactive`, or `archived`.
+
+**Field decisions** - `image` stores a URL or storage path, not the
+actual image binary. Upload image files to a storage service and save
+the resulting path here. - `amount` represents the product's current
+unit price. Use a decimal/money type rather than floating point. -
+`stock` represents the current available quantity. - `active` products
+can be displayed and purchased; `inactive` products are hidden from
+purchasing but retained; `archived` products are no longer offered but
+remain in historical records.
+
+### 3.3 `orders`
+
+Stores the overall purchase transaction. An order belongs to a user and
+contains one or more order items.
+
+  ----------------------------------------------------------------------------
+  Column               Type                          Required Description
+  -------------------- ---------------- --------------------- ----------------
+  `id`                 UUID / BIGINT                      Yes Primary key
+
+  `order_number`       VARCHAR(50)                        Yes Human-readable
+                                                              unique order
+                                                              reference
+
+  `user_id`            UUID / BIGINT                      Yes Foreign key
+                                                              referencing
+                                                              `users.id`
+
+  `status`             VARCHAR(20)                        Yes Current order
+                                                              status
+
+  `payment_status`     VARCHAR(20)                        Yes Current payment
+                                                              status
+
+  `subtotal`           DECIMAL(12,2)                      Yes Total before
+                                                              shipping,
+                                                              discounts, and
+                                                              other
+                                                              adjustments
+
+  `shipping_fee`       DECIMAL(12,2)                      Yes Shipping charge;
+                                                              use `0` when not
+                                                              applicable
+
+  `discount_amount`    DECIMAL(12,2)                      Yes Discount
+                                                              applied; use `0`
+                                                              when not
+                                                              applicable
+
+  `total_amount`       DECIMAL(12,2)                      Yes Final amount
+                                                              payable
+
+  `shipping_name`      VARCHAR(200)                       Yes Recipient name
+                                                              saved at
+                                                              checkout
+
+  `shipping_phone`     VARCHAR(30)                        Yes Recipient
+                                                              contact number
+
+  `shipping_address`   TEXT                               Yes Delivery address
+                                                              saved at
+                                                              checkout
+
+  `notes`              TEXT                                No Customer or
+                                                              administrator
+                                                              order notes
+
+  `created_at`         TIMESTAMP                          Yes Order placement
+                                                              date
+
+  `updated_at`         TIMESTAMP                          Yes Last update date
+  ----------------------------------------------------------------------------
+
+**Constraints** - `id` is the primary key. - `order_number` must be
+unique. - `user_id` references `users.id`. - Monetary values must be
+greater than or equal to `0`. - `total_amount` should equal
+`subtotal + shipping_fee - discount_amount`, plus any explicitly modeled
+taxes or fees.
+
+**Order status values** - `pending` -- order has been placed and is
+awaiting processing. - `processing` -- order is being prepared. -
+`shipped` -- order has been dispatched. - `delivered` -- order has been
+delivered. - `cancelled` -- order has been cancelled.
+
+**Payment status values** - `unpaid` -- payment has not been received. -
+`paid` -- payment has been confirmed. - `failed` -- payment attempt
+failed. - `refunded` -- payment has been refunded. -
+`partially_refunded` -- only part of the payment was refunded.
+
+Keep order status and payment status separate. An order can be
+`cancelled` while its payment status is `refunded`, for example.
+
+**Why store shipping details on the order?**
+
+Shipping details are copied into the order when checkout is completed.
+This preserves the original delivery information even if the user later
+changes their profile or address.
+
+### 3.4 `order_items`
+
+Stores the products and quantities included in each order. This table is
+necessary because one order can contain multiple products.
+
+  ----------------------------------------------------------------------------------
+  Column            Type                          Required Description
+  ----------------- ---------------- --------------------- -------------------------
+  `id`              UUID / BIGINT                      Yes Primary key
+
+  `order_id`        UUID / BIGINT                      Yes Foreign key referencing
+                                                           `orders.id`
+
+  `product_id`      UUID / BIGINT                      Yes Foreign key referencing
+                                                           `products.id`
+
+  `product_name`    VARCHAR(255)                       Yes Product name snapshot at
+                                                           purchase time
+
+  `product_image`   TEXT                                No Product image URL/path
+                                                           snapshot
+
+  `unit_price`      DECIMAL(12,2)                      Yes Product price at purchase
+                                                           time
+
+  `quantity`        INTEGER                            Yes Quantity purchased
+
+  `line_total`      DECIMAL(12,2)                      Yes `unit_price * quantity`
+
+  `created_at`      TIMESTAMP                          Yes Record creation date
+  ----------------------------------------------------------------------------------
+
+**Constraints** - `id` is the primary key. - `order_id` references
+`orders.id`. - `product_id` references `products.id`. - `quantity` must
+be greater than `0`. - `unit_price` and `line_total` must be greater
+than or equal to `0`.
+
+**Important** - Save the product name, image, and unit price as
+snapshots when the order is placed. Do not rely only on the current
+product record: product details and prices may change later. - If a
+product is deleted, preserve the order item history. Prefer
+soft-deleting or archiving products, or configure the product foreign
+key to prevent deletion while referenced.
+
+## 4. Inventory and Order Processing Rules
+
+1.  Only `active` products with sufficient stock can be added to a new
+    order.
+2.  Validate stock on the server when an order is submitted. Never trust
+    the quantity or price sent by the client.
+3.  Use a database transaction when creating an order, creating its
+    order items, and updating stock.
+4.  Reduce stock at the point the order is accepted/confirmed according
+    to the application's checkout policy. Avoid reducing stock multiple
+    times if an order is retried.
+5.  When an order is cancelled, restore stock only if stock was
+    previously deducted. Prevent duplicate restoration.
+6.  Do not permanently delete orders or order items. Preserve
+    transaction history.
+7.  Recalculate totals on the server using stored product prices and
+    validated quantities.
+
+## 5. Recommended Indexes
+
+Create indexes for common lookups:
+
+  -----------------------------------------------------------------------
+  Table                   Index                   Purpose
+  ----------------------- ----------------------- -----------------------
+  `users`                 Unique index on `email` Find users and prevent
+                                                  duplicate accounts
+
+  `products`              Index on `category`     Filter products by
+                                                  category
+
+  `products`              Index on `status`       Filter active/inactive
+                                                  products
+
+  `products`              Index on `name`         Search products by name
+                                                  (use full-text search
+                                                  if needed)
+
+  `orders`                Unique index on         Find an order by its
+                          `order_number`          reference
+
+  `orders`                Index on `user_id`      Retrieve a user's
+                                                  orders
+
+  `orders`                Index on `status`       Filter orders by status
+
+  `orders`                Index on `created_at`   Sort orders by date
+
+  `order_items`           Index on `order_id`     Retrieve items in an
+                                                  order
+
+  `order_items`           Index on `product_id`   Find orders containing
+                                                  a product
+  -----------------------------------------------------------------------
+
+## 6. Data Validation Summary
+
+  Field                   Validation
+  ----------------------- ------------------------------------------
+  User email              Required, valid format, unique
+  User role               `admin` or `customer`
+  User status             `active` or `inactive`
+  Product name            Required, non-empty
+  Product category        Required, non-empty
+  Product stock           Integer, `>= 0`
+  Product amount          Decimal, `>= 0`
+  Product status          `active`, `inactive`, or `archived`
+  Order status            One of the defined order status values
+  Payment status          One of the defined payment status values
+  Order item quantity     Integer, `> 0`
+  Order item unit price   Decimal, `>= 0`
+
+## 7. Implementation Notes
+
+-   Use UUIDs or auto-incrementing IDs consistently across related
+    tables.
+-   Use UTC timestamps in storage and convert them to the user's local
+    timezone in the UI.
+-   Use database constraints as well as application-level validation.
+-   Use server-side authorization for administrative actions. Hiding
+    admin controls in the frontend is not sufficient.
+-   Store images in object storage (for example, Firebase Storage, S3,
+    or equivalent) and persist only the URL or storage path.
+-   Consider adding a dedicated `categories` table if categories need
+    their own descriptions, images, sorting, or management screen.
+-   Consider adding `payments`, `order_status_history`, or `addresses`
+    tables only when the application requires payment transaction
+    records, audit trails, or multiple saved customer addresses.
+
+## 8. Scope Decisions
+
+This initial schema intentionally keeps the system straightforward:
+
+-   One user can place many orders.
+-   Each order can contain multiple products through `order_items`.
+-   Each order item preserves the product details and price at the time
+    of purchase.
+-   Users have a role so the application can distinguish administrators
+    from customers.
+-   Product categories are stored directly on products for now.
+-   Payment details are represented by `payment_status`; actual gateway
+    transactions should be stored separately if online payments are
+    integrated.
+
+## 9. Implemented Schema (Phase 1, authoritative)
+
+Implemented with PostgreSQL + Drizzle (decisions.md D2). Source:
+`lib/db/schema.ts`; migrations in `drizzle/`; shared enums in
+`lib/domain/constants.ts` (schema CHECKs are generated from these arrays).
+Where this section differs from sections 3-8, **this section wins**.
+
+### 9.1 Conventions
+
+-   **IDs:** every primary key is a native `uuid` (`gen_random_uuid()`).
+    Better Auth runs with `advanced.database.generateId: "uuid"`.
+-   **Money (D7):** `numeric(12,2)`; the driver returns strings. Application
+    arithmetic uses integer cents (`lib/domain/money.ts`: `toCents`,
+    `fromCents`, `formatMoney`).
+-   **Timestamps:** `timestamptz` (UTC), `created_at`/`updated_at` default
+    `now()`.
+-   **Tables/columns:** plural snake_case tables, snake_case columns.
+-   **Deletes:** `orders`, `order_items`, `order_status_history` and the
+    product/user FKs from `orders` use `ON DELETE RESTRICT`; nothing in the app
+    hard-deletes orders. Archive products (`status = 'archived'`).
+
+### 9.2 Differences from sections 3-8
+
+| Table | Change | Why |
+|---|---|---|
+| `users` | Added `name`, `email_verified`, `image`, `is_anonymous` (Better Auth `user` model + anonymous plugin). `first_name`/`last_name` are `NOT NULL DEFAULT ''` so anonymous guests can exist. CHECK `email = lower(email)`. | D3, D11 |
+| `sessions`, `accounts`, `verifications` | New Better Auth tables (exact fields of better-auth 1.7.29). `accounts.password` holds the credential hash. Sessions/accounts cascade on user delete. | D3 |
+| `products` | Added `slug` (unique) for `/products/[slug]`; non-empty CHECKs on `name`/`category`; index on `lower(name)` and `created_at`. | PROD-, UI |
+| `orders` | Added `contact_email` (guest lookup), `payment_method` (`cod`\|`stripe`), `stripe_session_id` (nullable, unique), `stock_deducted` (bool), `stock_restored_at` (nullable timestamptz), `idempotency_key` (nullable, unique per `user_id`). | D4, D6, D11, INV-06/07 |
+| `order_status_history` | New: `id, order_id, status, note, changed_by (nullable FK users, SET NULL), created_at`; index on `order_id`. Needed for the order status timeline. | UI.md |
+
+### 9.3 `orders` specifics
+
+-   `order_number` default is `'PB-' || lpad(nextval('order_number_seq')::text, 6, '0')`
+    (e.g. `PB-000123`), unique. Sequence gaps are normal (rolled-back
+    transactions consume numbers).
+-   `status` default `pending`; `payment_status` default `unpaid`;
+    `shipping_fee`/`discount_amount` default `0`.
+-   **Stock idempotency:** a service sets `stock_deducted = true` in the
+    same transaction that creates the order and decrements stock. To restore,
+    it must `UPDATE orders SET stock_restored_at = now() WHERE id = $1 AND
+    stock_deducted AND stock_restored_at IS NULL` and only restore stock when
+    one row was updated.
+-   **Duplicate submissions:** unique `(user_id, idempotency_key)`; catch the
+    unique violation and return the existing order.
+
+### 9.4 Constraints list
+
+-   `users`: unique email; role in (`admin`,`customer`); status in
+    (`active`,`inactive`); email lowercase.
+-   `products`: unique slug; `stock >= 0`; `amount >= 0`; status in
+    (`active`,`inactive`,`archived`); non-empty name/category.
+-   `orders`: unique `order_number`, unique `stripe_session_id`, unique
+    `(user_id, idempotency_key)`; status/payment_status/payment_method in the
+    constants sets; all money `>= 0`;
+    `total_amount = subtotal + shipping_fee - discount_amount`;
+    `stock_restored_at IS NULL OR stock_deducted`.
+-   `order_items`: `quantity > 0`; `unit_price >= 0`; `line_total >= 0`;
+    `line_total = unit_price * quantity`.
+-   `order_status_history`: status in the order status set.
+
+Order status transitions are not enforced by the DB; services use
+`canTransition` from `lib/domain/constants.ts`.
+
+### 9.5 Indexes
+
+`users(email)` unique; `products(slug)` unique, `(category)`, `(status)`,
+`(lower(name))`, `(created_at)`; `orders(order_number)` unique,
+`(stripe_session_id)` unique, `(user_id, idempotency_key)` unique,
+`(user_id)`, `(status)`, `(created_at)`, `(contact_email)`;
+`order_items(order_id)`, `(product_id)`; `order_status_history(order_id)`;
+`sessions(token)` unique, `(user_id)`; `accounts(user_id)`,
+`(provider_id, account_id)` unique; `verifications(identifier)`.
