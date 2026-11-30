@@ -1,0 +1,211 @@
+2. What each documentation file should contain
+The important thing is to avoid overlapping responsibilities between documentation files.
+File	Purpose
+CLAUDE.md	Global project instructions and orchestration rules
+architecture.md	Application architecture and technology decisions
+requirements.md	Features, functionality, and acceptance criteria
+implementation-plan.md	Development phases, dependencies, and task status
+UI.md	Page layouts, UX behavior, and UI requirements
+design-system.md	Colors, typography, spacing, reusable design rules
+components.md	Component inventory and component responsibilities
+DATABASE.md	Firestore collections and relationships
+schema.md	Field definitions, types, validation, and examples
+security-rules.md	Firestore and Storage access policies
+API.md	Server Actions, route handlers, inputs and outputs
+testing-strategy.md	Testing approach, tools, coverage expectations
+
+My recommendation: keep these three documents as your primary references
+A. CLAUDE.md — Global instructions
+
+This should be relatively short. It should explain:
+- Project overview and technology stack.
+- Folder structure.
+- Coding conventions.
+- Architectural constraints.
+- Agent responsibilities.
+- Delegation rules.
+- Documentation references.
+- How to verify completed work.
+Don't put your entire database schema, UI specification, or test cases here.
+
+B. architecture.md — Technical decisions
+
+This is where you document why you're using particular technologies and how they interact.
+
+For example, your Pasabuy architecture:
+- Next.js App Router.
+- Firebase Auth.
+- Firestore.
+- Firebase Admin SDK.
+- Zustand.
+- Stripe Checkout.
+- Server Actions.
+- Firestore real-time listeners.
+Your uploaded plan already has these decisions documented. You can use it as the initial source for architecture.md. Pasted text(1).txt
+
+
+C. implementation-plan.md — Work orchestration
+
+This is particularly important when working with multiple agents.
+
+It should contain:
+- Development phases.
+- Tasks within each phase.
+- Task dependencies.
+- Assigned agent.
+- Current status.
+- Completion criteria.
+Example:
+# Implementation Plan
+
+## Phase 1 - Foundation
+
+- [ ] Project configuration
+- [ ] Firebase initialization
+- [ ] Environment validation
+- [ ] Global application layout
+
+## Phase 2 - Database
+
+- [ ] Define Firestore collections
+- [ ] Define TypeScript interfaces
+- [ ] Implement Firestore security rules
+- [ ] Configure indexes
+- [ ] Create seed scripts
+
+## Phase 3 - Storefront UI
+
+- [ ] Header and navigation
+- [ ] Hero carousel
+- [ ] Category slider
+- [ ] Product grid
+- [ ] Product card
+
+## Phase 4 - Storefront Functionality
+
+- [ ] Product search
+- [ ] Product filters
+- [ ] Product details
+- [ ] Cart functionality
+
+
+The phases above are an initial example, not necessarily the final development order.
+
+3. Your proposed agent architecture
+I like your four-agent idea. However, I'd make one important distinction: agents should be specialized by responsibility, not simply by the technology they use.
+
+Here's what I'd recommend.
+Main Claude Code Session
+
+Orchestrator · Planning · Delegation · Integration
+
+
+Coding Agent
+
+Frontend and backend implementation
+
+
+Database Agent
+
+Schema, rules, indexes, data integrity
+
+
+Testing Agent
+
+Test implementation and execution
+
+
+Code Reviewer
+
+Independent review and risk detection
+
+
+
+The main session coordinates all four and integrates their outputs.
+
+Agent 1 — Coding Agent
+Responsibility: Actual application implementation.
+
+This agent can handle both frontend and backend initially. You don't necessarily need separate frontend and backend agents yet.
+
+Its responsibilities:
+- Implement React components.
+- Implement pages and layouts.
+- Implement Server Actions.
+- Integrate Firebase services.
+- Implement application business logic.
+- Integrate Zustand.
+- Follow the existing UI and architecture specifications.
+Documentation it should reference:
+- CLAUDE.md
+- architecture.md
+- requirements.md
+- design/UI.md
+- design/design-system.md
+- database/DATABASE.md
+- backend/API.md
+It should not independently redefine the database schema or architectural decisions.
+Agent 2 — Database Agent
+Responsibility: Database design and integrity.
+
+For your Firebase application, this is particularly important.
+
+Responsibilities:
+- Firestore collection design.
+- TypeScript data interfaces.
+- Document relationships and references.
+- Firestore security rules.
+- Composite indexes.
+- Firestore transactions.
+- Data validation.
+- Seed scripts.
+Documentation:
+- architecture.md
+- database/DATABASE.md
+- database/schema.md
+- database/security-rules.md
+- database/indexes.md
+One important boundary: this agent should not independently change application business logic to accommodate a schema change.
+
+Instead, it should propose the change, document it, and coordinate with the coding agent.
+Agent 3 — Testing Agent
+Responsibility: Verify that features actually work.
+
+Responsibilities:
+- Write unit tests.
+- Write integration tests.
+- Write component tests.
+- Test Server Actions.
+- Test authentication and authorization.
+- Test checkout and payment flows.
+- Identify missing edge cases.
+- Run regression tests.
+Documentation:
+- testing/testing-strategy.md
+- testing/test-cases.md
+- requirements.md
+- Relevant database and API documentation.
+For Pasabuy, I'd prioritize:
+- Guest checkout.
+- Anonymous account upgrade.
+- Cart persistence.
+- Stripe webhook verification.
+- Stock deduction.
+- Admin authorization.
+- Order ownership.
+- Real-time order tracking.
+Agent 4 — Code Reviewer
+Responsibility: Independently inspect implementation quality.
+
+I recommend making this agent read-only.
+
+It should inspect:
+- Security vulnerabilities.
+- Incorrect Firestore access.
+- TypeScript errors and unsafe types.
+- Unnecessary client components.
+- Server/client boundary mistakes.
+- Performance issues.
+- Code duplication.
+- Incorrect business logic.
+- Inconsistencies with documentation.
