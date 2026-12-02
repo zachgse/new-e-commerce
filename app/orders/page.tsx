@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { LoginLink } from "@/components/auth/login-link";
 import { LogIn, Search } from "lucide-react";
 import { OrderList, OrderListSkeleton } from "@/components/orders/order-list";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
@@ -28,10 +29,10 @@ async function Orders({ searchParams }: { searchParams: SearchParams }) {
         description="Log in to view your order history, or look up a guest order with its number and email."
         action={
           <div className="flex flex-wrap justify-center gap-2">
-            <Link href="/login?next=/orders" className={buttonClasses()}>
+            <LoginLink next="/orders" className={buttonClasses()}>
               <LogIn aria-hidden className="size-4" />
               Log in
-            </Link>
+            </LoginLink>
             <Link href="/orders/lookup" className={buttonClasses({ variant: "outline" })}>
               <Search aria-hidden className="size-4" />
               Find an order
@@ -58,9 +59,9 @@ async function Orders({ searchParams }: { searchParams: SearchParams }) {
       {user.isAnonymous ? (
         <p className="mt-8 text-sm text-ink-muted">
           You are checking out as a guest.{" "}
-          <Link href="/login?next=/orders" className="underline hover:text-brand">
+          <LoginLink next="/orders" className="cursor-pointer underline hover:text-brand">
             Sign in with Google or Facebook
-          </Link>{" "}
+          </LoginLink>{" "}
           to keep your orders on every device.
         </p>
       ) : null}

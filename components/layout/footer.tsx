@@ -26,7 +26,7 @@ export function Footer() {
               </Link>
             </li>
             <li>
-              <Link href="/login" className="hover:underline">
+              <Link href="/orders" className="hover:underline">
                 My account
               </Link>
             </li>

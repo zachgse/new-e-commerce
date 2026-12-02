@@ -1,19 +1,22 @@
 "use client";
 
-import { useState } from "react";
-import { LogIn } from "lucide-react";
+import { useState, type ComponentType } from "react";
 import { authClient } from "@/lib/auth/client";
-import { Button } from "@/components/ui/button";
+import { FacebookIcon, GoogleIcon } from "@/components/auth/social-icons";
 
-type Provider = "google" | "facebook";
+export type Provider = "google" | "facebook";
 
-const PROVIDERS: { id: Provider; label: string }[] = [
-  { id: "google", label: "Continue with Google" },
-  { id: "facebook", label: "Continue with Facebook" },
+export const PROVIDERS: { id: Provider; name: string; Icon: ComponentType<{ className?: string }> }[] = [
+  { id: "google", name: "Google", Icon: GoogleIcon },
+  { id: "facebook", name: "Facebook", Icon: FacebookIcon },
 ];
 
-/** OAuth is the only sign-in method (D3). `next` must already be a safe path. */
-export function SocialSignIn({ next }: { next: string }) {
+/**
+ * Starts the OAuth redirect (D3: OAuth is the only customer sign-in).
+ * `callbackURL` and `errorCallbackURL` must already be safe same-origin paths;
+ * Better Auth appends `error=<code>` to `errorCallbackURL` on failure.
+ */
+export function useSocialSignIn(callbackURL: string, errorCallbackURL: string) {
   const [pending, setPending] = useState<Provider | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -22,11 +25,7 @@ export function SocialSignIn({ next }: { next: string }) {
     setError(null);
     setPending(provider);
     try {
-      const { error: err } = await authClient.signIn.social({
-        provider,
-        callbackURL: next,
-        errorCallbackURL: `/login?next=${encodeURIComponent(next)}`,
-      });
+      const { error: err } = await authClient.signIn.social({ provider, callbackURL, errorCallbackURL });
       if (err) {
         setError("We could not start sign-in. Please try again.");
         setPending(null);
@@ -38,24 +37,5 @@ export function SocialSignIn({ next }: { next: string }) {
     }
   }
 
-  return (
-    <div className="flex flex-col gap-3">
-      {PROVIDERS.map((p) => (
-        <Button
-          key={p.id}
-          variant="primary"
-          size="lg"
-          icon={<LogIn aria-hidden className="size-4" />}
-          loading={pending === p.id}
-          disabled={pending !== null}
-          onClick={() => signIn(p.id)}
-        >
-          {p.label}
-        </Button>
-      ))}
-      <p role="alert" aria-live="polite" className="min-h-5 text-sm text-danger">
-        {error}
-      </p>
-    </div>
-  );
+  return { pending, error, signIn };
 }

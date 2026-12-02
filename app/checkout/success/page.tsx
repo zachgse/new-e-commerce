@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { LoginLink } from "@/components/auth/login-link";
 import { notFound } from "next/navigation";
 import { CircleCheck, Clock, Receipt, ShoppingBag, TriangleAlert } from "lucide-react";
 import { AutoRefresh } from "@/components/orders/auto-refresh";
@@ -79,9 +80,9 @@ async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
       {user.isAnonymous ? (
         <p className="text-sm text-ink-muted">
           Keep your order number to track this order, or{" "}
-          <Link href={`/login?next=/orders/${order.id}`} className="underline hover:text-brand">
+          <LoginLink next={`/orders/${order.id}`} className="cursor-pointer underline hover:text-brand">
             sign in with Google or Facebook
-          </Link>
+          </LoginLink>
           .
         </p>
       ) : null}

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { LoginLink } from "@/components/auth/login-link";
 import { LookupForm } from "@/components/orders/lookup-form";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 
@@ -22,9 +22,9 @@ export default function OrderLookupPage() {
       <p className="mb-6 text-sm text-ink-muted">
         Checked out as a guest or on another device? Enter your order number and the email you used.
         Already signed in with Google or Facebook?{" "}
-        <Link href="/login?next=/orders" className="underline hover:text-brand">
+        <LoginLink next="/orders" className="cursor-pointer underline hover:text-brand">
           Sign in
-        </Link>{" "}
+        </LoginLink>{" "}
         to see all your orders.
       </p>
       <LookupForm />

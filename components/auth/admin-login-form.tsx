@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
+import { LoginLink } from "@/components/auth/login-link";
 import { LogIn } from "lucide-react";
 import { authClient } from "@/lib/auth/client";
 import { adminLoginSchema } from "@/lib/auth/schemas";
@@ -77,9 +77,9 @@ export function AdminLoginForm({ next }: { next: string }) {
       <Button type="submit" loading={pending} icon={<LogIn aria-hidden className="size-4" />}>
         Log in
       </Button>
-      <Link href={`/login?next=${encodeURIComponent(next)}`} className="text-center text-sm underline">
+      <LoginLink next={next} className="cursor-pointer text-center text-sm underline">
         Sign in with Google instead
-      </Link>
+      </LoginLink>
     </form>
   );
 }

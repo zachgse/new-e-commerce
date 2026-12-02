@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { LoginLink } from "@/components/auth/login-link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Pencil, ShoppingBag, Truck } from "lucide-react";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -381,9 +382,9 @@ export function CheckoutFlow({
               {!registered ? (
                 <p className="text-sm text-ink-muted">
                   Checking out as a guest.{" "}
-                  <Link href="/login?next=/checkout" className="underline hover:text-brand">
+                  <LoginLink next="/checkout" className="cursor-pointer underline hover:text-brand">
                     Have an account? Sign in with Google or Facebook
-                  </Link>
+                  </LoginLink>
                 </p>
               ) : null}
               <DetailsStep
@@ -544,9 +545,9 @@ function ReviewStep({
       {!registered ? (
         <p className="text-sm text-ink-muted">
           You are checking out as a guest.{" "}
-          <Link href="/login?next=/checkout" className="underline hover:text-brand">
+          <LoginLink next="/checkout" className="cursor-pointer underline hover:text-brand">
             Have an account? Sign in with Google or Facebook
-          </Link>
+          </LoginLink>
         </p>
       ) : null}
     </div>
