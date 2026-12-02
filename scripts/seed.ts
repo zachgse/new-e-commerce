@@ -79,6 +79,7 @@ function svgFor(p: SeedProduct): string {
 }
 
 async function main() {
+  const adminOnly = process.argv.includes("--admin-only");
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
   const adminEmail = (process.env.SEED_ADMIN_EMAIL ?? "").trim().toLowerCase();
@@ -174,6 +175,16 @@ async function main() {
       console.log(
         "SEED_ADMIN_PASSWORD not set: password login is not configured for the admin.",
       );
+    }
+
+    if (adminOnly) {
+      console.log(
+        `Seed done (admin only). admin ${adminNew ? "created" : "exists"}, admin password ${passwordStatus}`,
+      );
+      console.log(
+        `Note: SEED_ADMIN_EMAIL (${adminEmail}) can be a Google address (enables Google sign-in too; it links on first sign-in, Facebook cannot link) or any address if only password login is wanted (set SEED_ADMIN_PASSWORD).`,
+      );
+      return;
     }
 
     const categoryIds = new Map<string, string>();
