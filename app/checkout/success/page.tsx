@@ -58,9 +58,13 @@ async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
     body = "Your payment was received. We will start preparing your order soon.";
   }
 
+  const productIds = order.items
+    .map((i) => i.productId)
+    .filter((id): id is string => !!id);
+
   return (
     <div className="mx-auto flex max-w-xl flex-col items-center gap-4 text-center">
-      {order.status !== "cancelled" ? <ClearCartOnMount /> : null}
+      {order.status !== "cancelled" ? <ClearCartOnMount productIds={productIds} /> : null}
       {processing ? <AutoRefresh /> : null}
       <Icon aria-hidden className="size-16 text-brand" strokeWidth={1.5} />
       <h1 className="text-3xl font-bold" role="status">

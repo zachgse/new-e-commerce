@@ -17,7 +17,11 @@ import {
   getSnapshot,
   refreshLines,
   removeItem,
+  removeItems,
+  selectedItems as pickSelected,
+  setAllSelected,
   setQuantity,
+  setSelected,
   subtotalCents,
   subscribe,
   type LineRefresh,
@@ -30,6 +34,20 @@ export type CartContextValue = {
   count: number;
   /** Integer cents, display only (the server recalculates; ORD-13). */
   subtotalCents: number;
+  /** Lines ticked for checkout (a missing flag counts as ticked). */
+  selectedItems: readonly CartItem[];
+  /** Total units across the ticked lines. */
+  selectedCount: number;
+  /** Integer cents for the ticked lines, display only. */
+  selectedSubtotalCents: number;
+  /** Every line is ticked (false for an empty cart). */
+  allSelected: boolean;
+  /** At least one line is ticked. */
+  someSelected: boolean;
+  toggleSelected: (productId: string, selected: boolean) => void;
+  selectAll: (selected: boolean) => void;
+  /** Remove several lines (e.g. the ones that were just ordered). */
+  removeMany: (productIds: readonly string[]) => void;
   add: (item: CartItemInput, quantity?: number) => AddResult;
   setQuantity: (productId: string, quantity: number) => void;
   remove: (productId: string) => void;
@@ -66,18 +84,26 @@ export function useCart(): CartContextValue {
   if (!ctx) throw new Error("useCart must be used inside <CartProvider>");
   const items = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
-  return useMemo<CartContextValue>(
-    () => ({
+  return useMemo<CartContextValue>(() => {
+    const selected = pickSelected(items);
+    return {
       items,
       count: countItems(items),
       subtotalCents: subtotalCents(items),
+      selectedItems: selected,
+      selectedCount: countItems(selected),
+      selectedSubtotalCents: subtotalCents(selected),
+      allSelected: items.length > 0 && selected.length === items.length,
+      someSelected: selected.length > 0,
+      toggleSelected: setSelected,
+      selectAll: setAllSelected,
+      removeMany: removeItems,
       add: addItem,
       setQuantity,
       remove: removeItem,
       refresh: refreshLines,
       clear: clearCart,
       ...ctx,
-    }),
-    [items, ctx],
-  );
+    };
+  }, [items, ctx]);
 }

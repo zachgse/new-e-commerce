@@ -81,7 +81,17 @@ export function CheckoutFlow({
 }) {
   const router = useRouter();
   const hydrated = useHydrated();
-  const { items, count, subtotalCents, setQuantity, remove, clear, refresh } = useCart();
+  const {
+    items: allItems,
+    selectedItems: items,
+    selectedCount: count,
+    selectedSubtotalCents: subtotalCents,
+    open: openCart,
+    setQuantity,
+    remove,
+    removeMany,
+    refresh,
+  } = useCart();
 
   const [step, setStep] = useState(1);
   const [details, setDetails] = useState<CheckoutDetailsState>({
@@ -122,6 +132,11 @@ export function CheckoutFlow({
   });
   const quoteStep = step === 1 || step === 4;
   const hasItems = items.length > 0;
+  // Re-quote when the set of ticked products changes (the drawer can change it).
+  const selectedIds = items
+    .map((i) => i.productId)
+    .sort()
+    .join(",");
   useEffect(() => {
     if (!hydrated || !quoteStep || !hasItems) return;
     let cancelled = false;
@@ -165,7 +180,7 @@ export function CheckoutFlow({
     return () => {
       cancelled = true;
     };
-  }, [hydrated, quoteStep, step, hasItems, refresh]);
+  }, [hydrated, quoteStep, step, hasItems, selectedIds, refresh]);
 
   const headingRef = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(step);
@@ -176,7 +191,11 @@ export function CheckoutFlow({
     }
   }, [step]);
 
-  const activeStep = items.length === 0 ? 1 : step;
+  const nothingSelected = items.length === 0;
+  // Nothing ticked: go back to step 1 (adjusting state during render) so
+  // re-ticking a line does not jump to a later step.
+  if (nothingSelected && step !== 1) setStep(1);
+  const activeStep = nothingSelected ? 1 : step;
   const blocked = items.some((i) => lineProblem(i, limits[i.productId]) !== null);
   const effectiveMethod: PaymentMethod = method === "stripe" && !stripeEnabled ? "cod" : method;
 
@@ -268,7 +287,7 @@ export function CheckoutFlow({
           window.location.assign(res.data.redirectUrl);
         } else {
           clearAttemptKey();
-          clear();
+          removeMany(payload.items.map((i) => i.productId));
           router.push(`/checkout/success?order=${res.data.orderId}`);
         }
         return;
@@ -370,6 +389,8 @@ export function CheckoutFlow({
           {activeStep === 1 ? (
             <CartReviewStep
               items={items}
+              cartHasItems={allItems.length > 0}
+              onOpenCart={openCart}
               limits={limits}
               disabled={pending}
               onQuantity={setQuantity}
@@ -421,7 +442,7 @@ export function CheckoutFlow({
             />
           ) : null}
 
-          {items.length > 0 ? (
+          {!nothingSelected ? (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
               {activeStep > 1 ? (
                 <Button
@@ -450,7 +471,7 @@ export function CheckoutFlow({
                 </Button>
               ) : (
                 <Button
-                  disabled={pending || (activeStep === 1 && blocked)}
+                  disabled={pending || (activeStep === 1 && (blocked || nothingSelected))}
                   icon={<ArrowRight aria-hidden className="size-4" />}
                   onClick={next}
                 >
@@ -461,7 +482,7 @@ export function CheckoutFlow({
           ) : null}
         </section>
 
-        {items.length > 0 ? (
+        {!nothingSelected ? (
           <CheckoutSummary
             subtotalCents={subtotalCents}
             shippingFeeCents={shippingFeeCents}

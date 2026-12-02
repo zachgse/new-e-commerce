@@ -93,7 +93,7 @@ function clampQty(quantity: number, max: number | undefined): number {
   return max === undefined ? q : Math.min(q, max);
 }
 
-/** Adds (or merges into) a line, clamped to maxQuantity. */
+/** Adds (or merges into) a line, clamped to maxQuantity. Adding or re-adding a product always ticks its line. */
 export function addItem(item: CartItemInput, quantity = 1): AddResult {
   const current = getSnapshot();
   const existing = current.find((i) => i.productId === item.productId);
@@ -104,7 +104,7 @@ export function addItem(item: CartItemInput, quantity = 1): AddResult {
     if (existing) write(current.filter((i) => i.productId !== item.productId));
     return { quantity: 0, clamped: true };
   }
-  const next: CartItem = { ...item, quantity: final };
+  const next: CartItem = { ...item, quantity: final, selected: true };
   write(
     existing
       ? current.map((i) => (i.productId === item.productId ? next : i))
@@ -130,6 +130,35 @@ export function removeItem(productId: string): void {
   write(current.filter((i) => i.productId !== productId));
 }
 
+/** Removes several lines at once; no write when none match. */
+export function removeItems(productIds: readonly string[]): void {
+  if (productIds.length === 0) return;
+  const ids = new Set(productIds);
+  const current = getSnapshot();
+  if (!current.some((i) => ids.has(i.productId))) return;
+  write(current.filter((i) => !ids.has(i.productId)));
+}
+
+/** Removes every ticked line. */
+export function removeSelected(): void {
+  const current = getSnapshot();
+  if (!current.some(isSelected)) return;
+  write(current.filter((i) => !isSelected(i)));
+}
+
+export function setSelected(productId: string, selected: boolean): void {
+  const current = getSnapshot();
+  const existing = current.find((i) => i.productId === productId);
+  if (!existing || isSelected(existing) === selected) return;
+  write(current.map((i) => (i.productId === productId ? { ...i, selected } : i)));
+}
+
+export function setAllSelected(selected: boolean): void {
+  const current = getSnapshot();
+  if (current.every((i) => isSelected(i) === selected)) return;
+  write(current.map((i) => (isSelected(i) === selected ? i : { ...i, selected })));
+}
+
 export type LineRefresh = { productId: string; unitPriceCents: number; maxQuantity: number };
 
 /**
@@ -153,6 +182,15 @@ export function refreshLines(updates: readonly LineRefresh[]): void {
 export function clearCart(): void {
   if (getSnapshot().length === 0) return;
   write(EMPTY);
+}
+
+/** A missing flag means selected, so older persisted carts are all ticked. */
+export function isSelected(item: CartItem): boolean {
+  return item.selected !== false;
+}
+
+export function selectedItems(items: readonly CartItem[]): CartItem[] {
+  return items.filter(isSelected);
 }
 
 export function countItems(items: readonly CartItem[]): number {

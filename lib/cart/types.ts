@@ -13,6 +13,8 @@ export const cartItemSchema = z.object({
   unitPriceCents: z.number().int().nonnegative(),
   quantity: z.number().int().positive(),
   maxQuantity: z.number().int().nonnegative().optional(),
+  /** Ticked for checkout. Missing means selected (older persisted carts). */
+  selected: z.boolean().optional(),
 });
 
 export type CartItem = z.infer<typeof cartItemSchema>;
