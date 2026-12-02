@@ -79,6 +79,10 @@ describe("proxy (optimistic admin gate)", () => {
 // requireAdminPage: mocked like session.test.ts, but redirect/notFound throw sentinels.
 const h = vi.hoisted(() => ({ user: null as null | Record<string, unknown> }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  connection: async () => {},
+}));
 vi.mock("react", async (orig) => ({
   ...(await orig<typeof import("react")>()),
   cache: <T,>(fn: T) => fn,

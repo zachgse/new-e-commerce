@@ -1,11 +1,9 @@
 import { z } from "zod";
 
-export const CATALOG_PAGE_SIZE = 12;
+export const CATALOG_PAGE_SIZE = 36;
 export const CATALOG_SORTS = ["newest", "price_asc", "price_desc", "name_asc"] as const;
-export const CATALOG_AVAILABILITY = ["all", "in_stock"] as const;
 
 export type CatalogSort = (typeof CATALOG_SORTS)[number];
-export type CatalogAvailability = (typeof CATALOG_AVAILABILITY)[number];
 
 const MAX_CENTS = 100_000_000; // 1,000,000.00
 
@@ -38,14 +36,13 @@ const first = (v: unknown) => (Array.isArray(v) ? v[0] : v);
 
 /**
  * Raw URL params -> normalized query. Never throws: any invalid value falls
- * back to its default. Pass `Object.fromEntries`-style searchParams.
+ * back to its default. Unknown params (e.g. the retired `availability`) are ignored. Pass `Object.fromEntries`-style searchParams.
  */
 const schema = z.object({
   q: text(100),
   category: text(100),
   minPrice: priceToCents,
   maxPrice: priceToCents,
-  availability: z.preprocess(first, z.enum(CATALOG_AVAILABILITY).catch("all")),
   sort: z.preprocess(first, z.enum(CATALOG_SORTS).catch("newest")),
   page: z.preprocess(
     (v) => {
@@ -62,7 +59,6 @@ export type CatalogQuery = {
   /** Integer cents. */
   minPriceCents?: number;
   maxPriceCents?: number;
-  availability: CatalogAvailability;
   sort: CatalogSort;
   page: number;
   pageSize: number;
@@ -76,7 +72,6 @@ export function parseCatalogQuery(
     category: raw.category,
     minPrice: raw.minPrice,
     maxPrice: raw.maxPrice,
-    availability: raw.availability,
     sort: raw.sort,
     page: raw.page,
   });
@@ -88,7 +83,6 @@ export function parseCatalogQuery(
     category: r.category,
     minPriceCents: min,
     maxPriceCents: max,
-    availability: r.availability,
     sort: r.sort,
     page: r.page,
     pageSize: CATALOG_PAGE_SIZE,
@@ -106,7 +100,6 @@ export function catalogQueryToSearch(
   const pesos = (c: number) => (c % 100 === 0 ? String(c / 100) : (c / 100).toFixed(2));
   if (q.minPriceCents !== undefined) p.set("minPrice", pesos(q.minPriceCents));
   if (q.maxPriceCents !== undefined) p.set("maxPrice", pesos(q.maxPriceCents));
-  if (q.availability && q.availability !== "all") p.set("availability", q.availability);
   if (q.sort && q.sort !== "newest") p.set("sort", q.sort);
   const page = overrides.page ?? q.page;
   if (page && page > 1) p.set("page", String(page));

@@ -17,6 +17,7 @@ Resolves `requirements.md` §9 and the `plan.md` vs `docs/` conflicts listed in
 | D9 | Categories | String field on `products` (as `database.md`). No categories table. |
 | D10 | Image storage | Local disk (`storage/uploads`, outside `public/`, served by `app/media/[...path]/route.ts` at `/media/products/<uuid>.<ext>`) behind a storage interface; S3/R2/Blob can be added as another adapter. DB stores only the URL/path. Seed images live in `public/seed/`. |
 | D11 | Guest checkout | **Allowed.** A guest gets a Better Auth *anonymous* user record, so every order still has a `user_id` (ORD-03). The order stores a `contact_email`. Guests can view their order by order number + email. When a guest signs in, their anonymous orders move to the new account. |
+| D12 | Storefront visibility (2026-12-02) | Customers see only products that are `active` **and** have `stock > 0` (PROD-09 extended). Listings, search, category counts, related/trending products and the home page all use this rule, and the URL of an out-of-stock or inactive product returns 404 to customers. Stock levels and stock badges ("In stock", "Only N left", "Out of stock") are not displayed on the customer side, and the availability filter was removed (old `?availability=` URLs are ignored). Admins still see every product. |
 
 ## Allowed order status transitions
 

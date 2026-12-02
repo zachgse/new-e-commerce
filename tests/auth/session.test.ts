@@ -11,6 +11,10 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  connection: async () => {},
+}));
 vi.mock("react", async (orig) => ({
   ...(await orig<typeof import("react")>()),
   cache: <T,>(fn: T) => fn, // no per-request memoization in unit tests

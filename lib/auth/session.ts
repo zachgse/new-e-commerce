@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { connection } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { users } from "@/lib/db/schema";
@@ -29,6 +30,10 @@ export type AppUser = {
  * Must be called in a request scope (inside <Suspense> for cached layouts).
  */
 export const getCurrentUser = cache(async (): Promise<AppUser | null> => {
+  // Session validation checks expiry against the current time (new Date()), so it is
+  // request-time work. With partialPrefetching, headers() alone no longer defers the
+  // App Shell prerender, so opt out explicitly. Resolves immediately in actions/handlers.
+  await connection();
   const session = await getAuth().api.getSession({ headers: await headers() });
   if (!session?.user?.id) return null;
   const [row] = await db

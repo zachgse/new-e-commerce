@@ -25,12 +25,11 @@ async function Results({ searchParams }: { searchParams: PageProps<"/products">[
     query.q ||
       query.category ||
       query.minPriceCents !== undefined ||
-      query.maxPriceCents !== undefined ||
-      query.availability !== "all",
+      query.maxPriceCents !== undefined,
   );
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[16rem_1fr]">
+    <div className="flex flex-col gap-6">
       <ProductFilters query={query} categories={categories} />
       <div className="min-w-0">
         <p role="status" className="mb-4 text-sm text-ink-muted">
@@ -40,7 +39,7 @@ async function Results({ searchParams }: { searchParams: PageProps<"/products">[
         </p>
         <ProductGrid
           products={result.items}
-          columnsClassName="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3"
+          columnsClassName="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"
           empty={
             <EmptyState
               title="No products match"
@@ -73,7 +72,7 @@ async function Results({ searchParams }: { searchParams: PageProps<"/products">[
 
 export default function ProductsPage(props: PageProps<"/products">) {
   return (
-    <div className="mx-auto w-full max-w-6xl px-6 py-8 sm:px-10">
+    <div className="mx-auto w-full max-w-7xl px-6 py-8 sm:px-10">
       <Breadcrumb items={[{ label: "Home", href: "/" }, { label: "Products" }]} />
       <h1 className="mt-3 mb-6 text-3xl font-bold">Products</h1>
       <Suspense fallback={<ProductsLoading />}>

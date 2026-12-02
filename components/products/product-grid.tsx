@@ -26,7 +26,12 @@ export function ProductGrid({
     <ul className={cn(columnsClassName ?? gridCls, className)}>
       {products.map((p, i) => (
         <li key={p.id} className="flex">
-          <ProductCard product={p} showActions={showActions} priority={i < 4} className="w-full" />
+          <ProductCard
+            product={p}
+            showActions={showActions}
+            priority={i < 4}
+            className="w-full"
+          />
         </li>
       ))}
     </ul>

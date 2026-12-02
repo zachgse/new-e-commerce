@@ -23,21 +23,26 @@ function FilterForm({
   query,
   categories,
   onDone,
+  inline = false,
 }: {
   query: CatalogQuery;
   categories: CatalogCategory[];
   onDone?: () => void;
+  /** Horizontal toolbar layout (desktop); otherwise a stacked form. */
+  inline?: boolean;
 }) {
   const id = useId();
+  const lbl = inline ? "sr-only" : "text-sm font-medium";
+  const priceControl = inline ? control.replace("w-full", "w-24") : control;
   return (
     <Form
       action="/products"
       onSubmit={onDone}
-      className="flex flex-col gap-4"
+      className={inline ? "flex flex-wrap items-center gap-2" : "flex flex-col gap-4"}
       aria-label="Filter products"
     >
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${id}-q`} className="text-sm font-medium">
+      <div className={`flex flex-col gap-1 ${inline ? "min-w-48 flex-[2]" : ""}`}>
+        <label htmlFor={`${id}-q`} className={lbl}>
           Search
         </label>
         <div className="relative">
@@ -57,8 +62,8 @@ function FilterForm({
         </div>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${id}-category`} className="text-sm font-medium">
+      <div className={`flex flex-col gap-1 ${inline ? "min-w-36 flex-1" : ""}`}>
+        <label htmlFor={`${id}-category`} className={lbl}>
           Category
         </label>
         <select
@@ -76,8 +81,8 @@ function FilterForm({
         </select>
       </div>
 
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium">Price range (PHP)</legend>
+      <fieldset className={`flex flex-col gap-1 ${inline ? "shrink-0" : ""}`}>
+        <legend className={lbl}>Price range (PHP)</legend>
         <div className="flex items-center gap-2">
           <input
             name="minPrice"
@@ -88,7 +93,7 @@ function FilterForm({
             aria-label="Minimum price"
             placeholder="Min"
             defaultValue={pesos(query.minPriceCents)}
-            className={control}
+            className={priceControl}
           />
           <span aria-hidden className="text-ink-muted">
             -
@@ -102,28 +107,13 @@ function FilterForm({
             aria-label="Maximum price"
             placeholder="Max"
             defaultValue={pesos(query.maxPriceCents)}
-            className={control}
+            className={priceControl}
           />
         </div>
       </fieldset>
 
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${id}-availability`} className="text-sm font-medium">
-          Availability
-        </label>
-        <select
-          id={`${id}-availability`}
-          name="availability"
-          defaultValue={query.availability}
-          className={control}
-        >
-          <option value="all">All products</option>
-          <option value="in_stock">In stock only</option>
-        </select>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${id}-sort`} className="text-sm font-medium">
+      <div className={`flex flex-col gap-1 ${inline ? "min-w-36 flex-1" : ""}`}>
+        <label htmlFor={`${id}-sort`} className={lbl}>
           Sort by
         </label>
         <select id={`${id}-sort`} name="sort" defaultValue={query.sort} className={control}>
@@ -134,8 +124,8 @@ function FilterForm({
         </select>
       </div>
 
-      <div className="flex gap-2">
-        <Button type="submit" className="flex-1" icon={<Filter aria-hidden className="size-4" />}>
+      <div className={`flex gap-2 ${inline ? "shrink-0" : ""}`}>
+        <Button type="submit" className={inline ? "" : "flex-1"} icon={<Filter aria-hidden className="size-4" />}>
           Apply
         </Button>
         <Link href="/products" onClick={onDone} className={buttonClasses({ variant: "outline" })}>
@@ -147,7 +137,7 @@ function FilterForm({
   );
 }
 
-/** Desktop: sidebar. Mobile: button that opens a filter drawer. */
+/** Desktop: horizontal toolbar. Mobile: button that opens a filter drawer. */
 export function ProductFilters({
   query,
   categories,
@@ -181,10 +171,9 @@ export function ProductFilters({
           </div>
         </Drawer>
       </div>
-      <aside aria-label="Product filters" className="hidden lg:block">
-        <h2 className="mb-4 text-lg font-semibold">Filters</h2>
-        <FilterForm key={formKey} query={query} categories={categories} />
-      </aside>
+      <section aria-label="Product filters" className="hidden lg:block">
+        <FilterForm key={formKey} query={query} categories={categories} inline />
+      </section>
     </>
   );
 }

@@ -3,7 +3,6 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProductGallery } from "@/components/products/product-gallery";
 import { ProductGrid, ProductGridSkeleton } from "@/components/products/product-grid";
-import { StockIndicator } from "@/components/products/product-card";
 import { PurchasePanel } from "@/components/products/purchase-panel";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import {
@@ -43,7 +42,7 @@ async function Related({ product }: { product: CatalogProduct }) {
 async function Detail({ params }: { params: PageProps<"/products/[slug]">["params"] }) {
   const { slug } = await params;
   const product = await getProductBySlug(slug);
-  // Inactive, archived, and missing products are all "not found" (PROD-09).
+  // Inactive, archived, out-of-stock, and missing products are all "not found" (PROD-09).
   if (!product) notFound();
 
   return (
@@ -67,12 +66,6 @@ async function Detail({ params }: { params: PageProps<"/products/[slug]">["param
           </p>
           <h1 className="text-3xl font-bold">{product.name}</h1>
           <p className="text-2xl font-semibold text-brand">{formatMoney(product.priceCents)}</p>
-          <div className="flex items-center gap-2">
-            <StockIndicator stock={product.stock} />
-            <span className="text-sm text-ink-muted">
-              {product.inStock ? `${product.stock} available` : "Currently unavailable"}
-            </span>
-          </div>
           <PurchasePanel product={product} />
           {product.description ? (
             <div className="mt-4 border-t border-line pt-4">

@@ -3,10 +3,11 @@ import { escapeLike } from "@/lib/utils/sql";
 import { and, asc, count, desc, eq, gt, gte, ilike, lte, ne, sql, type SQL } from "drizzle-orm";
 import { db as defaultDb, type Database } from "@/lib/db/client";
 import { products } from "@/lib/db/schema";
-import type { CatalogAvailability, CatalogSort } from "../schemas/catalog-query";
+import type { CatalogSort } from "../schemas/catalog-query";
 
 // READ side only. Admin writes live in a separate repository file later.
-// Every query here is restricted to status = 'active' (PROD-09).
+// Every query here is restricted to storefront-visible products: status = 'active'
+// AND stock > 0 (PROD-09, extended 2026-12-02). Admin reads live elsewhere.
 
 export type ProductRow = typeof products.$inferSelect;
 
@@ -15,7 +16,6 @@ export type ListActiveFilters = {
   category?: string;
   minPriceCents?: number;
   maxPriceCents?: number;
-  availability?: CatalogAvailability;
   sort?: CatalogSort;
   page: number;
   pageSize: number;
@@ -23,7 +23,7 @@ export type ListActiveFilters = {
 
 export type CategoryRow = { name: string; count: number; image: string | null };
 
-const activeOnly = eq(products.status, "active");
+const visibleToCustomers = and(eq(products.status, "active"), gt(products.stock, 0))!;
 
 /** Integer cents -> decimal string for comparing against the numeric column. */
 function centsToDecimal(cents: number): string {
@@ -48,14 +48,13 @@ export async function listActive(
   filters: ListActiveFilters,
   db: Database = defaultDb,
 ): Promise<{ items: ProductRow[]; total: number }> {
-  const conds: SQL[] = [activeOnly];
+  const conds: SQL[] = [visibleToCustomers];
   if (filters.q) conds.push(ilike(products.name, `%${escapeLike(filters.q)}%`));
   if (filters.category) conds.push(eq(products.category, filters.category));
   if (filters.minPriceCents !== undefined)
     conds.push(gte(products.amount, centsToDecimal(filters.minPriceCents)));
   if (filters.maxPriceCents !== undefined)
     conds.push(lte(products.amount, centsToDecimal(filters.maxPriceCents)));
-  if (filters.availability === "in_stock") conds.push(gt(products.stock, 0));
   const where = and(...conds);
 
   const pageSize = Math.max(1, filters.pageSize);
@@ -81,28 +80,28 @@ export async function getActiveBySlug(
   const rows = await db
     .select()
     .from(products)
-    .where(and(activeOnly, eq(products.slug, slug)))
+    .where(and(visibleToCustomers, eq(products.slug, slug)))
     .limit(1);
   return rows[0] ?? null;
 }
 
-/** Distinct categories of active products with counts and a representative image. */
+/** Distinct categories of visible products with counts and a representative image. */
 export async function listCategories(db: Database = defaultDb): Promise<CategoryRow[]> {
   const rows = await db
     .select({
       name: products.category,
       count: count(),
-      // Representative image: newest in-stock product that has an image.
-      image: sql<string | null>`(array_agg(${products.image} order by (${products.stock} > 0) desc, ${products.createdAt} desc) filter (where ${products.image} is not null))[1]`,
+      // Representative image: newest visible product that has an image.
+      image: sql<string | null>`(array_agg(${products.image} order by ${products.createdAt} desc) filter (where ${products.image} is not null))[1]`,
     })
     .from(products)
-    .where(activeOnly)
+    .where(visibleToCustomers)
     .groupBy(products.category)
     .orderBy(asc(products.category));
   return rows.map((r) => ({ name: r.name, count: Number(r.count), image: r.image }));
 }
 
-/** Other active products in the same category, in-stock first, then newest. */
+/** Other visible products in the same category, newest first. */
 export async function listRelated(
   product: Pick<ProductRow, "id" | "category">,
   limit: number,
@@ -111,20 +110,20 @@ export async function listRelated(
   return db
     .select()
     .from(products)
-    .where(and(activeOnly, eq(products.category, product.category), ne(products.id, product.id)))
-    .orderBy(desc(sql`${products.stock} > 0`), desc(products.createdAt), asc(products.id))
+    .where(and(visibleToCustomers, eq(products.category, product.category), ne(products.id, product.id)))
+    .orderBy(desc(products.createdAt), asc(products.id))
     .limit(limit);
 }
 
 /**
  * Trending heuristic: there is no sales data yet, so "trending" is the newest
- * active in-stock products. Swap in an order_items aggregate once sales exist.
+ * visible products. Swap in an order_items aggregate once sales exist.
  */
 export async function listTrending(limit: number, db: Database = defaultDb): Promise<ProductRow[]> {
   return db
     .select()
     .from(products)
-    .where(and(activeOnly, gt(products.stock, 0)))
+    .where(visibleToCustomers)
     .orderBy(desc(products.createdAt), asc(products.id))
     .limit(limit);
 }

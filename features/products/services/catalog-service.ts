@@ -22,8 +22,9 @@ export function toCatalogProduct(row: repo.ProductRow): CatalogProduct {
 }
 
 // Reads are cached and tagged so admin writes can revalidateTag(productsTag)
-// (or productTag(slug)). Stock changes at checkout should also invalidate
-// productsTag so "in stock" does not go stale for long (cacheLife: minutes).
+// (or productTag(slug)). Stock changes at checkout invalidate
+// productsTag, because stock changes hide/show products (stock > 0 is required
+// for storefront visibility).
 
 export async function listProducts(query: CatalogQuery): Promise<CatalogPage> {
   "use cache";

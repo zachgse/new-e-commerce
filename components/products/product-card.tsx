@@ -1,22 +1,14 @@
 import Link from "next/link";
 import { AddToCartButton } from "@/components/cart/add-to-cart-button";
-import { Badge } from "@/components/ui/badge";
 import type { CatalogProduct } from "@/features/products/types";
 import { formatMoney } from "@/lib/domain/money";
 import { cn } from "@/lib/utils/cn";
 import { ProductImage } from "./product-image";
 
-const LOW_STOCK = 5;
-
-export function StockIndicator({ stock }: { stock: number }) {
-  if (stock <= 0) return <Badge tone="danger">Out of stock</Badge>;
-  if (stock <= LOW_STOCK) return <Badge tone="warning">Only {stock} left</Badge>;
-  return <Badge tone="success">In stock</Badge>;
-}
-
 /**
- * Borderless product card. `showActions` adds the stock indicator and the
- * add-to-cart button (listing/related); the homepage uses the compact form.
+ * Borderless product card. `showActions` adds the add-to-cart button
+ * (listing/related); the homepage uses the compact form. Stock is never shown
+ * to customers; the button is disabled if stock hits 0 between cache refreshes.
  */
 export function ProductCard({
   product,
@@ -39,7 +31,6 @@ export function ProductCard({
           sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
           className={cn(
             "rounded-md [&_img]:transition-transform [&_img]:duration-300 group-hover:[&_img]:scale-105",
-            !product.inStock && "opacity-60",
           )}
         />
         <div className="flex flex-col gap-1">
@@ -53,7 +44,6 @@ export function ProductCard({
       </Link>
       {showActions ? (
         <div className="mt-auto flex flex-col items-start gap-2">
-          <StockIndicator stock={product.stock} />
           <AddToCartButton
             size="sm"
             className="w-full"
