@@ -44,6 +44,9 @@ class FakeStorage implements StorageAdapter {
     this.deleted.push(p);
     this.files.delete(p);
   }
+  pathFromUrl(url: string) {
+    return url.startsWith("/media/") ? url.slice("/media/".length) : null;
+  }
 }
 
 const admin = {

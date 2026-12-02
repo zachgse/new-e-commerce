@@ -33,6 +33,13 @@ export class LocalDiskStorage implements StorageAdapter {
     return { url: `${MEDIA_URL_PREFIX}/${rel}`, path: rel };
   }
 
+  pathFromUrl(url: string): string | null {
+    const prefix = `${MEDIA_URL_PREFIX}/`;
+    if (!url.startsWith(prefix)) return null;
+    const rel = url.slice(prefix.length);
+    return SAFE_PATH.test(rel) ? rel : null;
+  }
+
   async delete(rel: string): Promise<void> {
     if (!SAFE_PATH.test(rel)) return; // refuse traversal / foreign paths
     try {

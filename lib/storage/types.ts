@@ -14,4 +14,6 @@ export type StoredFile = {
 export interface StorageAdapter {
   save(file: StorageFile): Promise<StoredFile>;
   delete(path: string): Promise<void>;
+  /** Adapter path for a URL this adapter produced, or null (seed/external/other-adapter URLs). */
+  pathFromUrl(url: string): string | null;
 }

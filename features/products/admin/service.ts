@@ -21,7 +21,6 @@ import type { AdminProduct, AdminProductPage } from "./types";
 
 export type ProductDeps = { db?: Database; storage?: StorageAdapter };
 
-const UPLOAD_PREFIX = "/media/";
 const SLUG_TAKEN = "That slug is already in use. Choose another.";
 
 export function toAdminProduct(row: repo.AdminProductRow): AdminProduct {
@@ -123,9 +122,10 @@ async function freeSlug(base: string, db: Database): Promise<string> {
 
 /** Delete a previously uploaded file; never touches seed/external images. */
 async function deleteUploaded(url: string | null | undefined, storage: StorageAdapter) {
-  if (!url || !url.startsWith(UPLOAD_PREFIX)) return;
+  const path = url ? storage.pathFromUrl(url) : null;
+  if (!path) return;
   try {
-    await storage.delete(url.slice(UPLOAD_PREFIX.length));
+    await storage.delete(path);
   } catch (err) {
     console.error("[products] could not delete old image", err);
   }
