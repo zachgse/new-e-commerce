@@ -1,0 +1,4 @@
+TAKEAWAYS DURING THIS PROJECT:
+1. Be specific!!! From UI,features,migration,to every little things such as syntax,comments, etc  
+in the application.
+2. Be more precise in sending prompts to avoid multiple failure of coding agent.
