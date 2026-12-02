@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Admin sign in", robots: { index: fal
 async function Content({ searchParams }: { searchParams: PageProps<"/admin-login">["searchParams"] }) {
   const sp = await searchParams;
   const raw = sp.next;
-  const next = safeNextPath(Array.isArray(raw) ? raw[0] : raw, "/admin");
+  const next = "/admin";
   return (
     <>
       {/* Signed-in users go to the target; non-admins get the admin 404 there. */}
