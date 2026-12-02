@@ -1,9 +1,9 @@
 import { mkdirSync, existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
+import { hashPassword } from "better-auth/crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { hashPassword } from "better-auth/crypto";
 import * as schema from "../lib/db/schema";
 import type { ProductStatus } from "../lib/domain/constants";
 
@@ -67,24 +67,17 @@ async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
   const adminEmail = (process.env.SEED_ADMIN_EMAIL ?? "").trim().toLowerCase();
-  const password = process.env.SEED_ADMIN_PASSWORD;
-  if (!adminEmail || !password) {
-    throw new Error("SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must be set");
+  if (!adminEmail) {
+    throw new Error("SEED_ADMIN_EMAIL must be set (the admin's email address)");
   }
-  if (process.env.NODE_ENV === "production") {
-    // Never create a production admin with the published example password.
-    if (password === "ChangeMe123!" || password.length < 12) {
-      throw new Error(
-        "Refusing to seed in production: set SEED_ADMIN_PASSWORD to a unique value of at least 12 characters.",
-      );
-    }
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "";
+  if (adminPassword && adminPassword.length < 8) {
+    throw new Error("SEED_ADMIN_PASSWORD must be at least 8 characters");
   }
 
   const pool = new Pool({ connectionString: url });
   const db = drizzle(pool, { schema });
   try {
-    const passwordHash = await hashPassword(password);
-
     async function ensureUser(
       email: string,
       role: "admin" | "customer",
@@ -95,7 +88,7 @@ async function main() {
         .select()
         .from(schema.users)
         .where(eq(schema.users.email, email));
-      let userId = existing?.id;
+      let id: string;
       if (!existing) {
         const [row] = await db
           .insert(schema.users)
@@ -108,40 +101,65 @@ async function main() {
             emailVerified: true,
           })
           .returning({ id: schema.users.id });
-        userId = row.id;
-      } else if (existing.role !== role) {
-        await db
-          .update(schema.users)
-          .set({ role })
-          .where(eq(schema.users.id, existing.id));
+        id = row.id;
+      } else {
+        id = existing.id;
+        // Admin must be email-verified or Better Auth refuses to link Google.
+        const needsVerify = role === "admin" && !existing.emailVerified;
+        if (existing.role !== role || needsVerify) {
+          await db
+            .update(schema.users)
+            .set({
+              role,
+              ...(needsVerify ? { emailVerified: true } : {}),
+            })
+            .where(eq(schema.users.id, existing.id));
+        }
       }
-      const [acct] = await db
+      // No OAuth accounts row: the Google account links to this user on first
+      // sign-in because the email matches.
+      return { id, created: !existing };
+    }
+
+    const { id: adminId, created: adminNew } = await ensureUser(
+      adminEmail,
+      "admin",
+      "Admin",
+      "User",
+    );
+
+    let passwordStatus = "not configured";
+    if (adminPassword) {
+      const hash = await hashPassword(adminPassword);
+      const [cred] = await db
         .select({ id: schema.accounts.id })
         .from(schema.accounts)
         .where(
           and(
-            eq(schema.accounts.userId, userId!),
             eq(schema.accounts.providerId, "credential"),
+            eq(schema.accounts.userId, adminId),
           ),
         );
-      if (!acct) {
+      if (cred) {
+        await db
+          .update(schema.accounts)
+          .set({ password: hash, updatedAt: new Date() })
+          .where(eq(schema.accounts.id, cred.id));
+        passwordStatus = "updated";
+      } else {
         await db.insert(schema.accounts).values({
-          userId: userId!,
-          accountId: userId!,
           providerId: "credential",
-          password: passwordHash,
+          accountId: adminId,
+          userId: adminId,
+          password: hash,
         });
+        passwordStatus = "created";
       }
-      return !existing;
+    } else {
+      console.log(
+        "SEED_ADMIN_PASSWORD not set: password login is not configured for the admin.",
+      );
     }
-
-    const adminNew = await ensureUser(adminEmail, "admin", "Admin", "User");
-    const custNew = await ensureUser(
-      "customer@pasabuy.local",
-      "customer",
-      "Demo",
-      "Customer",
-    );
 
     const imgDir = path.join(process.cwd(), "public", "seed", "products");
     mkdirSync(imgDir, { recursive: true });
@@ -167,7 +185,10 @@ async function main() {
       inserted += res.length;
     }
     console.log(
-      `Seed done. admin ${adminNew ? "created" : "exists"}, customer ${custNew ? "created" : "exists"}, products inserted: ${inserted}/${PRODUCTS.length}`,
+      `Seed done. admin ${adminNew ? "created" : "exists"}, admin password ${passwordStatus}, products inserted: ${inserted}/${PRODUCTS.length}`,
+    );
+    console.log(
+      `Note: SEED_ADMIN_EMAIL (${adminEmail}) can be a Google address (enables Google sign-in too; it links on first sign-in, Facebook cannot link) or any address if only password login is wanted (set SEED_ADMIN_PASSWORD).`,
     );
   } finally {
     await pool.end();

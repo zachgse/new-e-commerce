@@ -56,6 +56,13 @@ export async function listAdminProducts(
   };
 }
 
+/** All products, all statuses, for the client-side data table. */
+export async function listAllAdminProducts(actor: AppUser, deps: ProductDeps = {}): Promise<AdminProduct[]> {
+  assertAdminActor(actor);
+  const rows = await repo.listEvery(deps.db ?? defaultDb);
+  return rows.map(toAdminProduct);
+}
+
 export async function listAdminCategories(actor: AppUser, deps: ProductDeps = {}): Promise<string[]> {
   assertAdminActor(actor);
   return repo.listAllCategories(deps.db ?? defaultDb);

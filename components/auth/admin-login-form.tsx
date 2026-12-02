@@ -2,14 +2,15 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { LogIn } from "lucide-react";
 import { authClient } from "@/lib/auth/client";
-import { loginSchema } from "@/lib/auth/schemas";
+import { adminLoginSchema } from "@/lib/auth/schemas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toaster";
 
-export function LoginForm({ next }: { next: string }) {
+export function AdminLoginForm({ next }: { next: string }) {
   const router = useRouter();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -20,7 +21,7 @@ export function LoginForm({ next }: { next: string }) {
     if (pending) return;
     setFormError(null);
     const fd = new FormData(e.currentTarget);
-    const parsed = loginSchema.safeParse({
+    const parsed = adminLoginSchema.safeParse({
       email: fd.get("email"),
       password: fd.get("password"),
     });
@@ -35,14 +36,10 @@ export function LoginForm({ next }: { next: string }) {
     try {
       const { error } = await authClient.signIn.email(parsed.data);
       if (error) {
-        setFormError(
-          error.status === 403
-            ? (error.message ?? "This account has been deactivated.")
-            : "Invalid email or password.",
-        );
+        setFormError("Invalid email or password.");
         return;
       }
-      toast.success("Welcome back!");
+      toast.success("Signed in.");
       router.replace(next);
       router.refresh();
     } catch {
@@ -80,6 +77,9 @@ export function LoginForm({ next }: { next: string }) {
       <Button type="submit" loading={pending} icon={<LogIn aria-hidden className="size-4" />}>
         Log in
       </Button>
+      <Link href={`/login?next=${encodeURIComponent(next)}`} className="text-center text-sm underline">
+        Sign in with Google instead
+      </Link>
     </form>
   );
 }

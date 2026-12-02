@@ -156,16 +156,17 @@ describe("listAdminUsers (USER-01, USER-02, architecture §8)", () => {
     await db.insert(accounts).values({
       userId: c.id,
       accountId: c.id,
-      providerId: "credential",
+      providerId: "google",
       password: "HASH-SHOULD-NOT-LEAK",
       accessToken: "ACCESS-TOKEN-LEAK",
       refreshToken: "REFRESH-TOKEN-LEAK",
+      idToken: "ID-TOKEN-LEAK",
     });
     await addSession(c.id);
     const list = await listAdminUsers(asApp(a), query({ includeGuests: true }), deps());
     const detail = await getAdminUserDetail(asApp(a), c.id, deps());
     const dump = JSON.stringify([list, detail]);
-    expect(dump).not.toMatch(/HASH-SHOULD-NOT-LEAK|ACCESS-TOKEN-LEAK|REFRESH-TOKEN-LEAK|tok-/);
+    expect(dump).not.toMatch(/HASH-SHOULD-NOT-LEAK|ACCESS-TOKEN-LEAK|REFRESH-TOKEN-LEAK|ID-TOKEN-LEAK|tok-/);
     const allowed = ["id", "name", "email", "phone", "role", "status", "isAnonymous", "createdAt"];
     for (const item of list.items) expect(Object.keys(item).sort()).toEqual([...allowed].sort());
     expect(Object.keys(detail!)).not.toEqual(expect.arrayContaining(["password", "token"]));

@@ -58,8 +58,8 @@ async function Orders({ searchParams }: { searchParams: SearchParams }) {
       {user.isAnonymous ? (
         <p className="mt-8 text-sm text-ink-muted">
           You are checking out as a guest.{" "}
-          <Link href="/signup?next=/orders" className="underline hover:text-brand">
-            Create an account
+          <Link href="/login?next=/orders" className="underline hover:text-brand">
+            Sign in with Google or Facebook
           </Link>{" "}
           to keep your orders on every device.
         </p>

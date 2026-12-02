@@ -382,7 +382,7 @@ export function CheckoutFlow({
                 <p className="text-sm text-ink-muted">
                   Checking out as a guest.{" "}
                   <Link href="/login?next=/checkout" className="underline hover:text-brand">
-                    Have an account? Log in
+                    Have an account? Sign in with Google or Facebook
                   </Link>
                 </p>
               ) : null}
@@ -545,7 +545,7 @@ function ReviewStep({
         <p className="text-sm text-ink-muted">
           You are checking out as a guest.{" "}
           <Link href="/login?next=/checkout" className="underline hover:text-brand">
-            Have an account? Log in
+            Have an account? Sign in with Google or Facebook
           </Link>
         </p>
       ) : null}

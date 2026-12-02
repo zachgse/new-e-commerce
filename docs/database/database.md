@@ -362,10 +362,21 @@ Where this section differs from sections 3-8, **this section wins**.
 | Table | Change | Why |
 |---|---|---|
 | `users` | Added `name`, `email_verified`, `image`, `is_anonymous` (Better Auth `user` model + anonymous plugin). `first_name`/`last_name` are `NOT NULL DEFAULT ''` so anonymous guests can exist. CHECK `email = lower(email)`. | D3, D11 |
-| `sessions`, `accounts`, `verifications` | New Better Auth tables (exact fields of better-auth 1.7.29). `accounts.password` holds the credential hash. Sessions/accounts cascade on user delete. | D3 |
+| `sessions`, `accounts`, `verifications` | New Better Auth tables (exact fields of better-auth 1.7.29). Customer sign-in is OAuth-only (Google, Facebook): `accounts` rows hold the OAuth provider links (`provider_id` google/facebook, `account_id`, tokens). `accounts.password` is used only for admin credential rows (`provider_id = 'credential'`, see 9.2.1); customers have no password. Admin bootstrapping: `scripts/seed.ts` inserts a plain `users` row (role admin) for `SEED_ADMIN_EMAIL` and, when `SEED_ADMIN_PASSWORD` is set, upserts the admin credential account row (9.2.1); the Google account links on that user's first Google sign-in because the email matches (trusted-provider account linking). No schema change. Sessions/accounts cascade on user delete. | D3 |
 | `products` | Added `slug` (unique) for `/products/[slug]`; non-empty CHECKs on `name`/`category`; index on `lower(name)` and `created_at`. | PROD-, UI |
 | `orders` | Added `contact_email` (guest lookup), `payment_method` (`cod`\|`stripe`), `stripe_session_id` (nullable, unique), `stock_deducted` (bool), `stock_restored_at` (nullable timestamptz), `idempotency_key` (nullable, unique per `user_id`). | D4, D6, D11, INV-06/07 |
 | `order_status_history` | New: `id, order_id, status, note, changed_by (nullable FK users, SET NULL), created_at`; index on `order_id`. Needed for the order status timeline. | UI.md |
+
+### 9.2.1 Admin password login
+
+Customers stay OAuth-only. Admins may additionally sign in with email and
+password on a separate admin route (no sign-up, email verification, or reset).
+No new table: the password is a Better Auth credential row in `accounts` with
+`provider_id = 'credential'`, `account_id = <users.id>`, and `password` set to
+a hash from Better Auth's scrypt hasher (`hashPassword` in
+`better-auth/crypto`). Only admin users get such a row. `scripts/seed.ts`
+upserts it from the optional `SEED_ADMIN_PASSWORD` (min 8 chars; skipped when
+unset) and never logs the password. Plaintext passwords are never stored.
 
 ### 9.3 `orders` specifics
 

@@ -8,7 +8,7 @@ import { users } from "@/lib/db/schema";
 import type { UserRole, UserStatus } from "@/lib/domain/constants";
 import { ForbiddenError, UnauthorizedError } from "@/lib/errors";
 import { getAuth } from "./server";
-import { loginUrl } from "./redirect";
+import { adminLoginUrl, loginUrl } from "./redirect";
 
 export type AppUser = {
   id: string;
@@ -85,9 +85,10 @@ export async function requireRegisteredUserPage(nextPath: string): Promise<AppUs
   return user;
 }
 
-/** Not signed in -> login; signed in but not admin -> 404 (don't reveal /admin). */
+/** Not signed in -> admin login; signed in but not admin -> 404 (don't reveal /admin). */
 export async function requireAdminPage(nextPath = "/admin"): Promise<AppUser> {
-  const user = await requireRegisteredUserPage(nextPath);
+  const user = await getCurrentUser();
+  if (!user || user.isAnonymous || user.status !== "active") redirect(adminLoginUrl(nextPath));
   if (user.role !== "admin") notFound();
   return user;
 }

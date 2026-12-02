@@ -21,7 +21,7 @@ export function LowStockList({ products }: { products: LowStockProduct[] }) {
               </span>
             )}
           </span>
-          <Link href={`/admin/products/${p.id}`} className="min-w-0 flex-1 truncate text-sm font-medium hover:text-brand hover:underline">
+          <Link href={`/admin/products?edit=${p.id}`} className="min-w-0 flex-1 truncate text-sm font-medium hover:text-brand hover:underline">
             {p.name}
           </Link>
           <Badge tone={p.stock === 0 ? "danger" : "warning"}>

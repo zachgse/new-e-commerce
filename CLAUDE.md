@@ -46,7 +46,7 @@ TEST_DATABASE_URL=postgres://pasabuy:pasabuy@localhost:5432/pasabuy_test npm tes
 | `docs/database/database.md` | Data contract: users, products, orders, order_items, status values, indexes, inventory rules |
 | `docs/implementation.md` | Build phases, required business logic, testing strategy, definition of done |
 | `docs/design/UI.md` | Layout, colors (white / `#7F534B`), page specs, UI states |
-| `docs/decisions.md` | **Confirmed decisions**: Postgres + Drizzle, Better Auth, COD + Stripe, stock deducted at submission, DECIMAL in DB / cents in code, status model, guest checkout, status transitions |
+| `docs/decisions.md` | **Confirmed decisions**: Postgres + Drizzle, Better Auth (customers: Google + Facebook OAuth only; admins: Google via seeded email, or email + password at `/admin-login` from `SEED_ADMIN_PASSWORD`, stored as a credential row in `accounts`, no sign-up/verification/reset), COD + Stripe, stock deducted at submission, DECIMAL in DB / cents in code, status model, guest checkout, status transitions |
 | `plan.md` | Earlier stack proposal (Firebase/Firestore, Stripe Checkout, Zustand, nuqs, shadcn, motion) |
 
 `docs/` is the source of truth. `plan.md` is only a proposal and loses wherever the two conflict. The former conflicts (Firestore vs. relational, status values, money, categories, stock deduction point, guest checkout) are resolved in `docs/decisions.md`. Follow it, and don't reopen those decisions without the user.

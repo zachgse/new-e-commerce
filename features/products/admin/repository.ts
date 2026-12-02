@@ -65,6 +65,11 @@ export async function listAll(
   return { items, total: totals[0]?.n ?? 0 };
 }
 
+/** Every product (all statuses), newest update first. For the client-side admin table. */
+export async function listEvery(db: Database = defaultDb): Promise<AdminProductRow[]> {
+  return db.select().from(products).orderBy(...orderBy("updated"));
+}
+
 export async function findById(id: string, db: Database = defaultDb) {
   const rows = await db.select().from(products).where(eq(products.id, id)).limit(1);
   return rows[0] ?? null;

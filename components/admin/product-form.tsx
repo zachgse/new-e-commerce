@@ -2,10 +2,9 @@
 
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ImagePlus, Save, X } from "lucide-react";
-import { Button, buttonClasses } from "@/components/ui/button";
+import { ImagePlus, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -39,11 +38,19 @@ function initialValues(p?: AdminProduct): ProductFormValues {
  * the server result is authoritative (field errors are shown inline).
  */
 export function ProductForm({
+  id,
   product,
   categories,
+  onSaved,
+  onPendingChange,
 }: {
+  /** DOM id so a button outside the form (modal footer) can submit it. */
+  id: string;
   product?: AdminProduct;
   categories: string[];
+  /** Called after a successful save; the host closes the modal. */
+  onSaved: () => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -56,6 +63,10 @@ export function ProductForm({
   const listId = useId();
   const imageId = useId();
   const isEdit = Boolean(product);
+
+  useEffect(() => {
+    onPendingChange?.(isPending);
+  }, [isPending, onPendingChange]);
 
   useEffect(
     () => () => {
@@ -127,12 +138,8 @@ export function ProductForm({
         : await createProductAction(fd);
       if (result.ok) {
         toast.success(isEdit ? "Product updated." : "Product created.");
-        if (isEdit) {
-          clearPreview();
-          router.refresh();
-        } else {
-          router.push("/admin/products");
-        }
+        clearPreview();
+        onSaved();
         return;
       }
       // Stock changed under us: reload the product so expectedStock catches up
@@ -147,7 +154,7 @@ export function ProductForm({
   const shownImage = preview ?? product?.image ?? null;
 
   return (
-    <form onSubmit={onSubmit} noValidate aria-busy={isPending} className="grid max-w-3xl gap-5">
+    <form id={id} onSubmit={onSubmit} noValidate aria-busy={isPending} className="grid gap-5">
       {formError ? (
         <p role="alert" className="rounded-md border border-danger/30 bg-red-50 px-3 py-2 text-sm text-danger">
           {formError}
@@ -292,18 +299,6 @@ export function ProductForm({
         </FormField>
       </fieldset>
 
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" loading={isPending} icon={<Save aria-hidden className="size-4" />}>
-          {isEdit ? "Save changes" : "Create product"}
-        </Button>
-        <Link
-          href="/admin/products"
-          aria-disabled={isPending}
-          className={buttonClasses({ variant: "outline" })}
-        >
-          Cancel
-        </Link>
-      </div>
     </form>
   );
 }

@@ -86,7 +86,7 @@ role-based access. - Allow administrators to view and manage users
 according to the requirements.
 
 Authentication credentials must be managed by a trusted authentication
-provider. Never store plaintext passwords.
+provider (Google/Facebook OAuth via Better Auth). Customers have no passwords. Admins may also sign in with a seeded password at /admin-login (credential row in `accounts`; no sign-up/reset; enforced admin-only by a server hook on `/sign-in/email`).
 
 ### 4.3 Orders
 

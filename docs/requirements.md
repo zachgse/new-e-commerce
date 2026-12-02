@@ -39,7 +39,8 @@ or administrative functions.
   ----------------------- ----------------------- -----------------------
   AUTH-01                 The application must    Must
                           identify authenticated  
-                          users.                  
+                          users through Google or 
+                          Facebook OAuth sign-in. 
 
   AUTH-02                 The application must    Must
                           distinguish             
@@ -61,9 +62,20 @@ or administrative functions.
                           elements.               
 
   AUTH-06                 The application must    Must
-                          not store plaintext     
-                          passwords.              
+                          not store customer
+                          passwords (OAuth only);
+                          only admins may have a
+                          seeded password, used
+                          on /admin-login.
   -----------------------------------------------------------------------
+
+Customer sign-in is Google or Facebook OAuth only (decision D3); there is
+no customer email/password form and no sign-up, verification or reset.
+Admins may additionally sign in with a seeded email+password on the
+separate /admin-login route; the server rejects password sign-in for
+any non-admin or inactive user. Account linking by email trusts Google only, so
+Facebook cannot sign in to an existing account. Admins can also
+use Google; guest checkout is unchanged.
 
 ### 3.2 Product Management
 

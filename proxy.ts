@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
+import { adminLoginUrl } from "@/lib/auth/redirect";
 
 /**
  * OPTIMISTIC redirect only: checks that a session cookie exists, nothing more.
@@ -10,9 +11,7 @@ import { getSessionCookie } from "better-auth/cookies";
 export function proxy(request: NextRequest) {
   if (!getSessionCookie(request)) {
     const { pathname, search } = request.nextUrl;
-    const url = new URL("/login", request.url);
-    url.searchParams.set("next", pathname + search);
-    return NextResponse.redirect(url);
+    return NextResponse.redirect(new URL(adminLoginUrl(pathname + search), request.url));
   }
   return NextResponse.next();
 }

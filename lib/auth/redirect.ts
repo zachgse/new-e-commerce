@@ -11,6 +11,11 @@ export function safeNextPath(next: string | null | undefined, fallback = "/"): s
   return next;
 }
 
+export function adminLoginUrl(nextPath: string): string {
+  const safe = safeNextPath(nextPath, "");
+  return safe && safe !== "/admin" ? `/admin-login?next=${encodeURIComponent(safe)}` : "/admin-login";
+}
+
 export function loginUrl(nextPath: string): string {
   const safe = safeNextPath(nextPath, "");
   return safe && safe !== "/" ? `/login?next=${encodeURIComponent(safe)}` : "/login";

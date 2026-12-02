@@ -79,8 +79,8 @@ async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
       {user.isAnonymous ? (
         <p className="text-sm text-ink-muted">
           Keep your order number to track this order, or{" "}
-          <Link href={`/signup?next=/orders/${order.id}`} className="underline hover:text-brand">
-            create an account
+          <Link href={`/login?next=/orders/${order.id}`} className="underline hover:text-brand">
+            sign in with Google or Facebook
           </Link>
           .
         </p>
