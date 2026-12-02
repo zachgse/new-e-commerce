@@ -75,7 +75,7 @@ function FilterForm({
           <option value="">All categories</option>
           {categories.map((c) => (
             <option key={c.name} value={c.name}>
-              {c.name} ({c.count})
+              {c.name}
             </option>
           ))}
         </select>

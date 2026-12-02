@@ -30,7 +30,7 @@ export function ProductGrid({
             product={p}
             showActions={showActions}
             priority={i < 4}
-            className="w-full"
+            className="w-full border border-gray-300 rounded-md p-4"
           />
         </li>
       ))}

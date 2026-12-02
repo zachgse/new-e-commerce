@@ -23,7 +23,7 @@ export function ProductCard({
 }) {
   return (
     <article className={cn("group flex flex-col gap-3", className)}>
-      <Link href={`/products/${product.slug}`} className="flex flex-col gap-3 rounded-md">
+      <Link href={`/products/${product.slug}`} className="flex flex-col gap-3">
         <ProductImage
           src={product.image}
           alt={product.name}
