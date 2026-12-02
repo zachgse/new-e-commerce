@@ -48,7 +48,6 @@ function CategoryTile({ category, visible }: { category: CatalogCategory; visibl
       </span>
       <span className="text-center text-sm font-medium group-hover:text-brand sm:text-base">
         {category.name}
-        <span className="ml-1 text-xs font-normal text-ink-muted">({category.count})</span>
       </span>
     </Link>
   );
