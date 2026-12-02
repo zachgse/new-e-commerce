@@ -11,6 +11,7 @@ import { ProductForm } from "@/components/admin/product-form";
 import { ProductStatusBadge, StockBadge } from "@/components/admin/status-badges";
 import { formatPHP } from "@/lib/utils/format";
 import type { AdminProduct } from "@/features/products/admin/types";
+import type { CategoryOption } from "@/features/categories/types";
 
 /**
  * Create / edit modal for /admin/products. Open state is owned by the table
@@ -25,7 +26,7 @@ export function ProductFormModal({
 }: {
   /** Present for edit, absent for create. */
   product?: AdminProduct;
-  categories: string[];
+  categories: CategoryOption[];
   onClose: () => void;
 }) {
   const router = useRouter();

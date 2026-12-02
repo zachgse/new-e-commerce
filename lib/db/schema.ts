@@ -22,6 +22,7 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 import {
+  CATEGORY_STATUSES,
   ORDER_STATUSES,
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
@@ -138,6 +139,27 @@ export const verifications = pgTable(
   (t) => [index("verifications_identifier_idx").on(t.identifier)],
 );
 
+// ----------------------------------------------------------- categories
+export const categories = pgTable(
+  "categories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: varchar("name", { length: 100 }).notNull(),
+    slug: varchar("slug", { length: 120 }).notNull(),
+    description: text("description"),
+    status: varchar("status", { length: 20 }).notNull().default("active"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("categories_name_lower_unique").on(sql`lower(${t.name})`),
+    uniqueIndex("categories_slug_unique").on(t.slug),
+    index("categories_status_idx").on(t.status),
+    check("categories_name_check", sql`length(trim(${t.name})) > 0`),
+    check("categories_status_check", inList(t.status, CATEGORY_STATUSES)),
+  ],
+);
+
 // ------------------------------------------------------------- products
 export const products = pgTable(
   "products",
@@ -147,7 +169,9 @@ export const products = pgTable(
     image: text("image"),
     name: varchar("name", { length: 255 }).notNull(),
     description: text("description"),
-    category: varchar("category", { length: 100 }).notNull(),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => categories.id, { onDelete: "restrict" }),
     stock: integer("stock").notNull().default(0),
     amount: money("amount").notNull(),
     status: varchar("status", { length: 20 }).notNull().default("active"),
@@ -156,7 +180,7 @@ export const products = pgTable(
   },
   (t) => [
     uniqueIndex("products_slug_unique").on(t.slug),
-    index("products_category_idx").on(t.category),
+    index("products_category_id_idx").on(t.categoryId),
     index("products_status_idx").on(t.status),
     index("products_name_lower_idx").on(sql`lower(${t.name})`),
     index("products_created_at_idx").on(t.createdAt),
@@ -164,7 +188,6 @@ export const products = pgTable(
     check("products_amount_check", sql`${t.amount} >= 0`),
     check("products_status_check", inList(t.status, PRODUCT_STATUSES)),
     check("products_name_check", sql`length(trim(${t.name})) > 0`),
-    check("products_category_check", sql`length(trim(${t.category})) > 0`),
   ],
 );
 
@@ -301,6 +324,8 @@ export type NewUser = typeof users.$inferInsert;
 export type Session = typeof sessions.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
 export type Verification = typeof verifications.$inferSelect;
+export type Category = typeof categories.$inferSelect;
+export type NewCategory = typeof categories.$inferInsert;
 export type Product = typeof products.$inferSelect;
 export type NewProduct = typeof products.$inferInsert;
 export type Order = typeof orders.$inferSelect;

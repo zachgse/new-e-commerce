@@ -3,11 +3,13 @@ import { randomBytes } from "node:crypto";
 import type { AppUser } from "@/lib/auth/session";
 import { db as defaultDb, type Database } from "@/lib/db/client";
 import { parseInput } from "@/lib/actions/run-action";
-import type { ProductStatus } from "@/lib/domain/constants";
+import type { CategoryStatus, ProductStatus } from "@/lib/domain/constants";
 import { toCents } from "@/lib/domain/money";
 import { NotFoundError, ValidationError } from "@/lib/errors";
 import { getStorage, validateImageUpload, type StorageAdapter } from "@/lib/storage";
 import { assertAdminActor } from "@/lib/auth/assert-admin";
+import * as categoryRepo from "@/features/categories/repository";
+import type { CategoryOption } from "@/features/categories/types";
 import type { AdminProductQuery } from "./query";
 import * as repo from "./repository";
 import { parseExpectedStock, productInputSchema, productStatusSchema, slugify } from "./schemas";
@@ -28,7 +30,9 @@ export function toAdminProduct(row: repo.AdminProductRow): AdminProduct {
     slug: row.slug,
     name: row.name,
     description: row.description,
-    category: row.category,
+    categoryId: row.categoryId,
+    category: row.categoryName,
+    categoryStatus: row.categoryStatus as CategoryStatus,
     image: row.image,
     amount: row.amount,
     priceCents: toCents(row.amount),
@@ -63,9 +67,11 @@ export async function listAllAdminProducts(actor: AppUser, deps: ProductDeps = {
   return rows.map(toAdminProduct);
 }
 
-export async function listAdminCategories(actor: AppUser, deps: ProductDeps = {}): Promise<string[]> {
+/** Every category (all statuses) for the product form and the table filter. */
+export async function listAdminCategories(actor: AppUser, deps: ProductDeps = {}): Promise<CategoryOption[]> {
   assertAdminActor(actor);
-  return repo.listAllCategories(deps.db ?? defaultDb);
+  const rows = await categoryRepo.listOptions(deps.db ?? defaultDb);
+  return rows.map((r) => ({ id: r.id, name: r.name, status: r.status as CategoryStatus }));
 }
 
 export async function getAdminProduct(
@@ -74,8 +80,35 @@ export async function getAdminProduct(
   deps: ProductDeps = {},
 ): Promise<AdminProduct | null> {
   assertAdminActor(actor);
-  const row = await repo.findById(id, deps.db ?? defaultDb);
+  const row = await repo.findDetailedById(id, deps.db ?? defaultDb);
   return row ? toAdminProduct(row) : null;
+}
+
+/**
+ * A product may only be assigned an existing, active category; an edit may
+ * keep its current one whatever its status (CAT-09). Takes a share lock on the
+ * category row so a concurrent archive (which takes an update lock) cannot slip
+ * past: call inside the same transaction as the product write.
+ */
+async function assertAssignableCategory(
+  tx: Database,
+  categoryId: string,
+  currentCategoryId?: string,
+  productStatus?: string,
+) {
+  const category = await categoryRepo.lockById(categoryId, "share", tx);
+  if (!category) throw new ValidationError(undefined, { categoryId: "Choose a valid category." });
+  if (category.status !== "active" && category.id !== currentCategoryId) {
+    throw new ValidationError(undefined, {
+      categoryId: "That category is not active. Choose an active category.",
+    });
+  }
+  // An archived category must never hold a non-archived product (CAT-06).
+  if (category.status === "archived" && productStatus !== undefined && productStatus !== "archived") {
+    throw new ValidationError(undefined, {
+      status: "This product's category is archived. Archive the product, or move it to an active category.",
+    });
+  }
 }
 
 async function freeSlug(base: string, db: Database): Promise<string> {
@@ -124,20 +157,24 @@ export async function createProduct(
   const storage = deps.storage ?? getStorage();
   const saved = file ? await storage.save(file) : null;
   try {
-    const row = await repo.insert(
-      {
-        slug,
-        name: input.name,
-        description: input.description ?? null,
-        category: input.category,
-        stock: input.stock,
-        amount: input.amount,
-        status: input.status,
-        image: saved?.url ?? null,
-      },
-      db,
-    );
-    return { product: toAdminProduct(row) };
+    const created = await db.transaction(async (tx) => {
+      await assertAssignableCategory(tx, input.categoryId);
+      return repo.insert(
+        {
+          slug,
+          name: input.name,
+          description: input.description ?? null,
+          categoryId: input.categoryId,
+          stock: input.stock,
+          amount: input.amount,
+          status: input.status,
+          image: saved?.url ?? null,
+        },
+        tx,
+      );
+    });
+    const row = await repo.findDetailedById(created.id, db);
+    return { product: toAdminProduct(row!) };
   } catch (err) {
     if (saved) await storage.delete(saved.path).catch(() => undefined);
     if (repo.isUniqueViolation(err)) throw new ValidationError(undefined, { slug: SLUG_TAKEN });
@@ -176,22 +213,25 @@ export async function updateProduct(
 
   const storage = deps.storage ?? getStorage();
   const saved = file ? await storage.save(file) : null;
-  let row: repo.AdminProductRow | null;
+  let row: repo.ProductRecord | null;
   try {
     const values = {
       slug,
       name: input.name,
       description: input.description ?? null,
-      category: input.category,
+      categoryId: input.categoryId,
       amount: input.amount,
       status: input.status,
       ...(stockUntouched ? {} : { stock: input.stock }),
       // Keep the existing image unless a new one was uploaded.
       ...(saved ? { image: saved.url } : {}),
     };
-    row = checkStock
-      ? await repo.updateByIdIfStock(id, values, expectedStock, db)
-      : await repo.updateById(id, values, db);
+    row = await db.transaction(async (tx) => {
+      await assertAssignableCategory(tx, input.categoryId, existing.categoryId, input.status);
+      return checkStock
+        ? repo.updateByIdIfStock(id, values, expectedStock, tx)
+        : repo.updateById(id, values, tx);
+    });
   } catch (err) {
     if (saved) await storage.delete(saved.path).catch(() => undefined);
     if (repo.isUniqueViolation(err)) throw new ValidationError(undefined, { slug: SLUG_TAKEN });
@@ -208,7 +248,9 @@ export async function updateProduct(
   }
   // Only after the DB update succeeded: remove the replaced upload.
   if (saved) await deleteUploaded(existing.image, storage);
-  return { product: toAdminProduct(row), previousSlug: existing.slug };
+  const detailed = await repo.findDetailedById(row.id, db);
+  if (!detailed) throw new NotFoundError("That product no longer exists.");
+  return { product: toAdminProduct(detailed), previousSlug: existing.slug };
 }
 
 /** Activate / deactivate / archive. Products are never hard-deleted (PROD-07). */
@@ -222,7 +264,26 @@ export async function setProductStatus(
   const db = deps.db ?? defaultDb;
   const parsed = productStatusSchema.safeParse(status);
   if (!parsed.success) throw new ValidationError("Choose a valid status.", { status: "Choose a valid status." });
-  const row = await repo.updateById(id, { status: parsed.data }, db);
+  let row: repo.ProductRecord | null;
+  if (parsed.data === "archived") {
+    row = await repo.updateById(id, { status: parsed.data }, db);
+  } else {
+    // Un-archiving must not put a product into an archived category (CAT-06).
+    // Share lock + status check in one transaction, so a concurrent archive
+    // of the category cannot interleave.
+    row = await db.transaction(async (tx) => {
+      const current = await repo.findById(id, tx);
+      if (!current) return null;
+      const category = await categoryRepo.lockById(current.categoryId, "share", tx);
+      if (category?.status === "archived") {
+        const msg = `Its category "${category.name}" is archived. Reactivate the category or move the product first.`;
+        throw new ValidationError(msg, { status: msg });
+      }
+      return repo.updateById(id, { status: parsed.data }, tx);
+    });
+  }
   if (!row) throw new NotFoundError("That product no longer exists.");
-  return { product: toAdminProduct(row), previousSlug: row.slug };
+  const detailed = await repo.findDetailedById(row.id, db);
+  if (!detailed) throw new NotFoundError("That product no longer exists.");
+  return { product: toAdminProduct(detailed), previousSlug: row.slug };
 }

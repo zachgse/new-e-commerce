@@ -74,7 +74,7 @@ function FilterForm({
         >
           <option value="">All categories</option>
           {categories.map((c) => (
-            <option key={c.name} value={c.name}>
+            <option key={c.slug} value={c.slug}>
               {c.name}
             </option>
           ))}

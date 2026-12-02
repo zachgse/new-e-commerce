@@ -131,6 +131,108 @@ purchase when stock is sufficient. - `inactive` -- retained in the
 system but unavailable for purchase. - `archived` -- no longer offered;
 retained for historical references.
 
+### 3.2.1 Category Management
+
+Decided in decisions.md D9. Categories are admin-managed rows; a product
+has exactly one category.
+
+  -----------------------------------------------------------------------
+  ID                      Requirement             Priority
+  ----------------------- ----------------------- -----------------------
+  CAT-01                  Administrators must be  Must
+                          able to create and edit 
+                          categories (name, slug, 
+                          description, status).   
+
+  CAT-02                  A category name is      Must
+                          trimmed, 1-100          
+                          characters, and unique  
+                          regardless of letter    
+                          case; a duplicate gets  
+                          a field error.          
+
+  CAT-03                  The slug is optional;   Must
+                          when blank it is        
+                          generated from the name 
+                          with a numeric suffix   
+                          if taken. An explicit   
+                          slug must be lowercase  
+                          kebab-case and unique.  
+
+  CAT-04                  Category status is      Must
+                          `active`, `inactive`,   
+                          or `archived`.          
+                          Administrators can      
+                          activate, deactivate,   
+                          and archive.            
+
+  CAT-05                  Categories are never    Must
+                          hard-deleted.           
+
+  CAT-06                  Archiving is rejected   Must
+                          while any non-archived  
+                          product uses the        
+                          category; the error     
+                          names the product       
+                          count. Conversely, a    
+                          product in an archived  
+                          category cannot be set  
+                          to active/inactive      
+                          (status change or       
+                          edit) until it moves to 
+                          another category or the 
+                          category is restored;   
+                          archiving a product is  
+                          always allowed.         
+
+  CAT-07                  All category writes are Must
+                          authenticated,          
+                          authorized (admin only) 
+                          and validated on the    
+                          server, and expire the  
+                          storefront caches.      
+
+  CAT-08                  The admin list shows    Should
+                          name, slug, status,     
+                          product count (not      
+                          archived) and updated   
+                          date, with search by    
+                          name/slug and a status  
+                          filter.                 
+
+  CAT-09                  A product must have a   Must
+                          category. The server    
+                          rejects a missing or    
+                          unknown category, and a 
+                          non-active one unless   
+                          it is the product's     
+                          unchanged current       
+                          category. The product   
+                          form offers active      
+                          categories (plus the    
+                          current one, labeled    
+                          with its status).       
+
+  CAT-10                  Customers only see      Must
+                          products whose category 
+                          is `active` (in        
+                          addition to PROD-09 and 
+                          the stock rule): lists, 
+                          search, related,        
+                          trending, product       
+                          detail (404 otherwise)  
+                          and category counts.    
+
+  CAT-11                  Storefront category     Must
+                          filters and tiles list  
+                          only active categories  
+                          with visible products   
+                          and link by slug.       
+                          `?category=` is matched 
+                          by slug first, then by  
+                          case-insensitive name.  
+  -----------------------------------------------------------------------
+
 ### 3.3 User Management
 
   -----------------------------------------------------------------------

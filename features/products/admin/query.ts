@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PRODUCT_STATUSES, type ProductStatus } from "@/lib/domain/constants";
+import { UUID_RE } from "@/lib/utils/uuid";
 
 export const ADMIN_PRODUCT_PAGE_SIZE = 15;
 export const ADMIN_PRODUCT_SORTS = [
@@ -23,6 +24,7 @@ export const ADMIN_SORT_LABELS: Record<AdminProductSort, string> = {
 
 export type AdminProductQuery = {
   q?: string;
+  /** Category id (uuid); anything else is dropped. */
   category?: string;
   status?: ProductStatus;
   sort: AdminProductSort;
@@ -44,7 +46,10 @@ const text = (max: number) =>
 
 const schema = z.object({
   q: text(100),
-  category: text(100),
+  category: z.preprocess((v) => {
+    const s = first(v);
+    return typeof s === "string" && UUID_RE.test(s.trim()) ? s.trim() : undefined;
+  }, z.string().optional()),
   status: z.preprocess(first, z.enum(PRODUCT_STATUSES).optional().catch(undefined)),
   sort: z.preprocess(first, z.enum(ADMIN_PRODUCT_SORTS).catch("updated")),
   page: z.preprocess(

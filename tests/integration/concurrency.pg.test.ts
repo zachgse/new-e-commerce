@@ -16,7 +16,7 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 import * as schema from "@/lib/db/schema";
-import { orders, products, users } from "@/lib/db/schema";
+import { categories, orders, products, users } from "@/lib/db/schema";
 import type { Database } from "@/lib/db/client";
 import { cancelOrder, createOrder } from "@/features/orders/services/order-service";
 import { ValidationError } from "@/lib/errors";
@@ -63,9 +63,13 @@ describe.skipIf(!URL_)("real Postgres concurrency", () => {
     return u;
   }
   async function mkProduct(stock: number) {
+    const [c] = await db
+      .insert(categories)
+      .values({ name: `Misc ${randomUUID()}`, slug: `misc-${randomUUID()}` })
+      .returning();
     const [p] = await db
       .insert(products)
-      .values({ slug: `p-${randomUUID()}`, name: "Widget", category: "misc", amount: "10.00", stock })
+      .values({ slug: `p-${randomUUID()}`, name: "Widget", categoryId: c.id, amount: "10.00", stock })
       .returning();
     return p;
   }

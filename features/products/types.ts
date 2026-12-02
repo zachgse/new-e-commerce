@@ -4,7 +4,10 @@ export type CatalogProduct = {
   slug: string;
   name: string;
   description: string | null;
+  categoryId: string;
+  /** Category name. */
   category: string;
+  categorySlug: string;
   image: string | null;
   /** Integer cents (decisions.md D7). */
   priceCents: number;
@@ -13,7 +16,10 @@ export type CatalogProduct = {
 };
 
 export type CatalogCategory = {
+  id: string;
   name: string;
+  /** Used in filter URLs: /products?category=<slug>. */
+  slug: string;
   count: number;
   /** Image of a representative (newest in-stock-first) active product. */
   image: string | null;

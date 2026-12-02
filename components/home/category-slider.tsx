@@ -27,7 +27,7 @@ const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)"
 function CategoryTile({ category, visible }: { category: CatalogCategory; visible: boolean }) {
   return (
     <Link
-      href={`/products?category=${encodeURIComponent(category.name)}`}
+      href={`/products?category=${encodeURIComponent(category.slug)}`}
       tabIndex={visible ? undefined : -1}
       className="group flex flex-col items-center gap-3 rounded-md px-2"
     >

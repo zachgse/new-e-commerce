@@ -13,7 +13,9 @@ export function toCatalogProduct(row: repo.ProductRow): CatalogProduct {
     slug: row.slug,
     name: row.name,
     description: row.description,
-    category: row.category,
+    categoryId: row.categoryId,
+    category: row.categoryName,
+    categorySlug: row.categorySlug,
     image: row.image,
     priceCents: toCents(row.amount),
     stock: row.stock,
@@ -67,7 +69,7 @@ export async function getCategories(): Promise<CatalogCategory[]> {
 }
 
 export async function getRelatedProducts(
-  product: Pick<CatalogProduct, "id" | "category">,
+  product: Pick<CatalogProduct, "id" | "categoryId">,
   limit = 4,
 ): Promise<CatalogProduct[]> {
   "use cache";

@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils/cn";
 import { createProductAction, updateProductAction } from "@/features/products/admin/actions";
 import { productInputSchema, type ProductFormValues } from "@/features/products/admin/schemas";
 import type { AdminProduct } from "@/features/products/admin/types";
+import type { CategoryOption } from "@/features/categories/types";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const IMAGE_TYPES = "image/jpeg,image/png,image/webp,image/avif";
@@ -26,7 +27,7 @@ function initialValues(p?: AdminProduct): ProductFormValues {
     name: p?.name ?? "",
     slug: p?.slug ?? "",
     description: p?.description ?? "",
-    category: p?.category ?? "",
+    categoryId: p?.categoryId ?? "",
     stock: p ? String(p.stock) : "0",
     amount: p?.amount ?? "",
     status: p?.status ?? "active",
@@ -47,7 +48,8 @@ export function ProductForm({
   /** DOM id so a button outside the form (modal footer) can submit it. */
   id: string;
   product?: AdminProduct;
-  categories: string[];
+  /** Every category (any status); the form offers active ones plus the product's current one. */
+  categories: CategoryOption[];
   /** Called after a successful save; the host closes the modal. */
   onSaved: () => void;
   onPendingChange?: (pending: boolean) => void;
@@ -60,9 +62,9 @@ export function ProductForm({
   const [preview, setPreview] = useState<string | null>(null);
   const previewRef = useRef<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const listId = useId();
   const imageId = useId();
   const isEdit = Boolean(product);
+  const categoryOptions = categories.filter((c) => c.status === "active" || c.id === product?.categoryId);
 
   useEffect(() => {
     onPendingChange?.(isPending);
@@ -196,24 +198,26 @@ export function ProductForm({
         />
 
         <div className="grid gap-5 sm:grid-cols-2">
-          <div>
-            <Input
-              name="category"
-              label="Category"
-              required
-              maxLength={100}
-              list={listId}
-              value={values.category}
-              onChange={set("category")}
-              error={errors.category}
-              autoComplete="off"
-            />
-            <datalist id={listId}>
-              {categories.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
-          </div>
+          <Select
+            name="categoryId"
+            label="Category"
+            required
+            value={values.categoryId}
+            onChange={set("categoryId")}
+            error={errors.categoryId}
+            hint={
+              categoryOptions.length === 0
+                ? "No active categories yet. Create one under Categories first."
+                : undefined
+            }
+          >
+            <option value="">Select a category</option>
+            {categoryOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.status === "active" ? c.name : `${c.name} (${c.status})`}
+              </option>
+            ))}
+          </Select>
           <Select name="status" label="Status" required value={values.status} onChange={set("status")} error={errors.status}>
             {PRODUCT_STATUSES.map((s) => (
               <option key={s} value={s}>

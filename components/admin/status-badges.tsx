@@ -1,5 +1,5 @@
 import { Badge, type BadgeTone } from "@/components/ui/badge";
-import type { ProductStatus, UserRole, UserStatus } from "@/lib/domain/constants";
+import type { CategoryStatus, ProductStatus, UserRole, UserStatus } from "@/lib/domain/constants";
 import { LOW_STOCK_THRESHOLD } from "@/features/products/admin/types";
 
 const PRODUCT_TONE: Record<ProductStatus, BadgeTone> = {
@@ -9,6 +9,10 @@ const PRODUCT_TONE: Record<ProductStatus, BadgeTone> = {
 };
 
 export function ProductStatusBadge({ status }: { status: ProductStatus }) {
+  return <Badge tone={PRODUCT_TONE[status]}>{status[0].toUpperCase() + status.slice(1)}</Badge>;
+}
+
+export function CategoryStatusBadge({ status }: { status: CategoryStatus }) {
   return <Badge tone={PRODUCT_TONE[status]}>{status[0].toUpperCase() + status.slice(1)}</Badge>;
 }
 

@@ -80,7 +80,7 @@ Stores product details, pricing, and inventory information.
   `image`         TEXT                    No Product image URL or storage path
   `name`          VARCHAR(255)           Yes Product name
   `description`   TEXT                    No Product description
-  `category`      VARCHAR(100)           Yes Product category
+  `category_id`   UUID                   Yes FK to `categories.id` (`ON DELETE RESTRICT`)
   `stock`         INTEGER                Yes Available inventory quantity
   `amount`        DECIMAL(12,2)          Yes Unit price
   `status`        VARCHAR(20)            Yes `active`, `inactive`, or `archived`
@@ -260,8 +260,12 @@ Create indexes for common lookups:
   `users`                 Unique index on `email` Find users and prevent
                                                   duplicate accounts
 
-  `products`              Index on `category`     Filter products by
+  `products`              Index on `category_id`  Filter products by
                                                   category
+
+  `categories`            Unique on `lower(name)`, Case-insensitive unique
+                          unique on `slug`,       name; slug lookups;
+                          index on `status`       filter by status
 
   `products`              Index on `status`       Filter active/inactive
                                                   products
@@ -295,7 +299,10 @@ Create indexes for common lookups:
   User role               `admin` or `customer`
   User status             `active` or `inactive`
   Product name            Required, non-empty
-  Product category        Required, non-empty
+  Product category        Required, must reference an existing category
+  Category name           Required, non-empty, unique (case-insensitive)
+  Category slug           Required, unique
+  Category status         `active`, `inactive`, or `archived`
   Product stock           Integer, `>= 0`
   Product amount          Decimal, `>= 0`
   Product status          `active`, `inactive`, or `archived`
@@ -315,8 +322,7 @@ Create indexes for common lookups:
     admin controls in the frontend is not sufficient.
 -   Store images in object storage (for example, Firebase Storage, S3,
     or equivalent) and persist only the URL or storage path.
--   Consider adding a dedicated `categories` table if categories need
-    their own descriptions, images, sorting, or management screen.
+-   Categories live in the `categories` table (section 9.6).
 -   Consider adding `payments`, `order_status_history`, or `addresses`
     tables only when the application requires payment transaction
     records, audit trails, or multiple saved customer addresses.
@@ -331,7 +337,7 @@ This initial schema intentionally keeps the system straightforward:
     of purchase.
 -   Users have a role so the application can distinguish administrators
     from customers.
--   Product categories are stored directly on products for now.
+-   Product categories are rows in `categories`; each product references one via `category_id` (decisions.md D9).
 -   Payment details are represented by `payment_status`; actual gateway
     transactions should be stored separately if online payments are
     integrated.
@@ -363,7 +369,8 @@ Where this section differs from sections 3-8, **this section wins**.
 |---|---|---|
 | `users` | Added `name`, `email_verified`, `image`, `is_anonymous` (Better Auth `user` model + anonymous plugin). `first_name`/`last_name` are `NOT NULL DEFAULT ''` so anonymous guests can exist. CHECK `email = lower(email)`. | D3, D11 |
 | `sessions`, `accounts`, `verifications` | New Better Auth tables (exact fields of better-auth 1.7.29). Customer sign-in is OAuth-only (Google, Facebook): `accounts` rows hold the OAuth provider links (`provider_id` google/facebook, `account_id`, tokens). `accounts.password` is used only for admin credential rows (`provider_id = 'credential'`, see 9.2.1); customers have no password. Admin bootstrapping: `scripts/seed.ts` inserts a plain `users` row (role admin) for `SEED_ADMIN_EMAIL` and, when `SEED_ADMIN_PASSWORD` is set, upserts the admin credential account row (9.2.1); the Google account links on that user's first Google sign-in because the email matches (trusted-provider account linking). No schema change. Sessions/accounts cascade on user delete. | D3 |
-| `products` | Added `slug` (unique) for `/products/[slug]`; non-empty CHECKs on `name`/`category`; index on `lower(name)` and `created_at`. | PROD-, UI |
+| `products` | Added `slug` (unique) for `/products/[slug]`; non-empty CHECK on `name`; index on `lower(name)` and `created_at`. The `category` varchar was replaced by required FK `category_id` -> `categories.id` (`ON DELETE RESTRICT`, index `products_category_id_idx`); the old `products_category_idx` and `products_category_check` were removed (migration `0001_add_categories`). | PROD-, UI, D9 |
+| `categories` | New table, see 9.6. | D9 |
 | `orders` | Added `contact_email` (guest lookup), `payment_method` (`cod`\|`stripe`), `stripe_session_id` (nullable, unique), `stock_deducted` (bool), `stock_restored_at` (nullable timestamptz), `idempotency_key` (nullable, unique per `user_id`). | D4, D6, D11, INV-06/07 |
 | `order_status_history` | New: `id, order_id, status, note, changed_by (nullable FK users, SET NULL), created_at`; index on `order_id`. Needed for the order status timeline. | UI.md |
 
@@ -398,7 +405,10 @@ unset) and never logs the password. Plaintext passwords are never stored.
 -   `users`: unique email; role in (`admin`,`customer`); status in
     (`active`,`inactive`); email lowercase.
 -   `products`: unique slug; `stock >= 0`; `amount >= 0`; status in
-    (`active`,`inactive`,`archived`); non-empty name/category.
+    (`active`,`inactive`,`archived`); non-empty name; `category_id` NOT NULL FK to
+    `categories(id)` `ON DELETE RESTRICT`.
+-   `categories`: unique `lower(name)`; unique `slug`; non-empty name;
+    status in (`active`,`inactive`,`archived`).
 -   `orders`: unique `order_number`, unique `stripe_session_id`, unique
     `(user_id, idempotency_key)`; status/payment_status/payment_method in the
     constants sets; all money `>= 0`;
@@ -413,10 +423,35 @@ Order status transitions are not enforced by the DB; services use
 
 ### 9.5 Indexes
 
-`users(email)` unique; `products(slug)` unique, `(category)`, `(status)`,
+`users(email)` unique; `categories(lower(name))` unique, `(slug)` unique, `(status)`;
+`products(slug)` unique, `(category_id)`, `(status)`,
 `(lower(name))`, `(created_at)`; `orders(order_number)` unique,
 `(stripe_session_id)` unique, `(user_id, idempotency_key)` unique,
 `(user_id)`, `(status)`, `(created_at)`, `(contact_email)`;
 `order_items(order_id)`, `(product_id)`; `order_status_history(order_id)`;
 `sessions(token)` unique, `(user_id)`; `accounts(user_id)`,
 `(provider_id, account_id)` unique; `verifications(identifier)`.
+
+### 9.6 `categories`
+
+Admin-managed product categories (D9).
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `id` | UUID | Yes | Primary key, `gen_random_uuid()` |
+| `name` | VARCHAR(100) | Yes | CHECK `length(trim(name)) > 0`; unique on `lower(name)` (`categories_name_lower_unique`) |
+| `slug` | VARCHAR(120) | Yes | Unique (`categories_slug_unique`); used in filter URLs |
+| `description` | TEXT | No | |
+| `status` | VARCHAR(20) | Yes | Default `active`; CHECK in `active`, `inactive`, `archived` (`CATEGORY_STATUSES` in `lib/domain/constants.ts`); index `categories_status_idx` |
+| `created_at` / `updated_at` | TIMESTAMPTZ | Yes | UTC |
+
+-   `products.category_id` is NOT NULL and references `categories.id` with
+    `ON DELETE RESTRICT`, so a category in use can never be removed.
+-   Categories are never hard-deleted; archive them (`status = 'archived'`).
+-   Archiving is blocked while any non-archived product uses the category
+    (reassign or archive those products first). This is enforced in the
+    service layer, not by the database.
+-   Assigning only `active` categories to products, and hiding products of
+    non-active categories on the storefront, are service/query rules.
+-   Migration `0001_add_categories` drops `products.category` without a
+    backfill (dev data only). Apply it on a fresh or reseeded database.

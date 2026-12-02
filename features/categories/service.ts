@@ -1,0 +1,200 @@
+import "server-only";
+import { randomBytes } from "node:crypto";
+import type { AppUser } from "@/lib/auth/session";
+import { assertAdminActor } from "@/lib/auth/assert-admin";
+import { parseInput } from "@/lib/actions/run-action";
+import { db as defaultDb, type Database } from "@/lib/db/client";
+import type { CategoryStatus } from "@/lib/domain/constants";
+import { NotFoundError, ValidationError } from "@/lib/errors";
+import { isUniqueViolation } from "@/features/products/admin/repository";
+import * as repo from "./repository";
+import { categoryInputSchema, categoryStatusSchema, MAX_CATEGORY_SLUG, slugify } from "./schemas";
+import type { AdminCategory } from "./types";
+
+// Admin category business rules (CAT-01..08, decisions.md D9). Every entry
+// point takes the acting user (resolved by the caller via requireAdmin()) and
+// re-asserts it. Admin data is always request-time (never cached).
+
+export type CategoryDeps = { db?: Database };
+
+const NAME_TAKEN = "A category with that name already exists.";
+const SLUG_TAKEN = "That slug is already in use. Choose another.";
+const NOT_FOUND = "That category no longer exists.";
+
+export function toAdminCategory(row: repo.CategoryWithCount): AdminCategory {
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description,
+    status: row.status as CategoryStatus,
+    productCount: row.productCount,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function listAdminCategoriesWithCounts(
+  actor: AppUser,
+  deps: CategoryDeps = {},
+): Promise<AdminCategory[]> {
+  assertAdminActor(actor);
+  const rows = await repo.listAllWithCounts(deps.db ?? defaultDb);
+  return rows.map(toAdminCategory);
+}
+
+export async function getAdminCategory(
+  actor: AppUser,
+  id: string,
+  deps: CategoryDeps = {},
+): Promise<AdminCategory | null> {
+  assertAdminActor(actor);
+  const row = await repo.findWithCount(id, deps.db ?? defaultDb);
+  return row ? toAdminCategory(row) : null;
+}
+
+async function freeSlug(base: string, db: Database): Promise<string> {
+  const root = base.slice(0, MAX_CATEGORY_SLUG - 12).replace(/-+$/g, "") || "category";
+  if (!(await repo.slugExists(root, undefined, db))) return root;
+  for (let i = 2; i <= 50; i++) {
+    const candidate = `${root}-${i}`;
+    if (!(await repo.slugExists(candidate, undefined, db))) return candidate;
+  }
+  return `${root}-${randomBytes(4).toString("hex")}`;
+}
+
+/** Turn a lost unique-index race into a friendly field error. */
+async function rethrowUnique(err: unknown, name: string, id: string | undefined, db: Database): Promise<never> {
+  if (isUniqueViolation(err)) {
+    if (await repo.nameExists(name, id, db)) throw new ValidationError(undefined, { name: NAME_TAKEN });
+    throw new ValidationError(undefined, { slug: SLUG_TAKEN });
+  }
+  throw err;
+}
+
+function archiveBlockedMessage(name: string, n: number): string {
+  const subject = n === 1 ? "1 product still uses" : `${n} products still use`;
+  const them = n === 1 ? "that product" : "those products";
+  return `Cannot archive "${name}": ${subject} it. Reassign or archive ${them} first.`;
+}
+
+export async function createCategory(
+  actor: AppUser,
+  raw: unknown,
+  deps: CategoryDeps = {},
+): Promise<{ category: AdminCategory }> {
+  assertAdminActor(actor);
+  const db = deps.db ?? defaultDb;
+  const input = parseInput(categoryInputSchema, raw);
+
+  if (await repo.nameExists(input.name, undefined, db)) {
+    throw new ValidationError(undefined, { name: NAME_TAKEN });
+  }
+  let slug: string;
+  if (input.slug) {
+    if (await repo.slugExists(input.slug, undefined, db)) {
+      throw new ValidationError(undefined, { slug: SLUG_TAKEN });
+    }
+    slug = input.slug;
+  } else {
+    slug = await freeSlug(slugify(input.name), db);
+  }
+
+  try {
+    const row = await repo.insert(
+      { name: input.name, slug, description: input.description ?? null, status: input.status },
+      db,
+    );
+    return { category: toAdminCategory({ ...row, productCount: 0 }) };
+  } catch (err) {
+    return rethrowUnique(err, input.name, undefined, db);
+  }
+}
+
+/**
+ * Write category values. Moving to `archived` runs in a transaction that locks
+ * the category row, so a concurrent product assignment (which takes a share
+ * lock) cannot slip in between the count and the update (CAT-06).
+ */
+async function writeCategory(
+  db: Database,
+  id: string,
+  values: Partial<repo.CategoryWrite>,
+  currentStatus: string,
+): Promise<repo.CategoryRow> {
+  const archiving = values.status === "archived" && currentStatus !== "archived";
+  if (!archiving) {
+    const row = await repo.updateById(id, values, db);
+    if (!row) throw new NotFoundError(NOT_FOUND);
+    return row;
+  }
+  return db.transaction(async (tx) => {
+    const locked = await repo.lockById(id, "update", tx);
+    if (!locked) throw new NotFoundError(NOT_FOUND);
+    if (locked.status !== "archived") {
+      const n = await repo.countNonArchivedProducts(id, tx);
+      if (n > 0) {
+        const msg = archiveBlockedMessage(values.name ?? locked.name, n);
+        throw new ValidationError(msg, { status: msg });
+      }
+    }
+    const row = await repo.updateById(id, values, tx);
+    if (!row) throw new NotFoundError(NOT_FOUND);
+    return row;
+  });
+}
+
+export async function updateCategory(
+  actor: AppUser,
+  id: string,
+  raw: unknown,
+  deps: CategoryDeps = {},
+): Promise<{ category: AdminCategory; previousSlug: string }> {
+  assertAdminActor(actor);
+  const db = deps.db ?? defaultDb;
+  const existing = await repo.findById(id, db);
+  if (!existing) throw new NotFoundError(NOT_FOUND);
+
+  const input = parseInput(categoryInputSchema, raw);
+  if (await repo.nameExists(input.name, id, db)) {
+    throw new ValidationError(undefined, { name: NAME_TAKEN });
+  }
+  const slug = input.slug ?? existing.slug;
+  if (slug !== existing.slug && (await repo.slugExists(slug, id, db))) {
+    throw new ValidationError(undefined, { slug: SLUG_TAKEN });
+  }
+
+  try {
+    await writeCategory(
+      db,
+      id,
+      { name: input.name, slug, description: input.description ?? null, status: input.status },
+      existing.status,
+    );
+  } catch (err) {
+    return rethrowUnique(err, input.name, id, db);
+  }
+  const fresh = await repo.findWithCount(id, db);
+  if (!fresh) throw new NotFoundError(NOT_FOUND);
+  return { category: toAdminCategory(fresh), previousSlug: existing.slug };
+}
+
+/** Activate / deactivate / archive. Categories are never hard-deleted (CAT-07). */
+export async function setCategoryStatus(
+  actor: AppUser,
+  id: string,
+  status: unknown,
+  deps: CategoryDeps = {},
+): Promise<{ category: AdminCategory; previousSlug: string }> {
+  assertAdminActor(actor);
+  const db = deps.db ?? defaultDb;
+  const parsed = categoryStatusSchema.safeParse(status);
+  if (!parsed.success) throw new ValidationError("Choose a valid status.", { status: "Choose a valid status." });
+  const existing = await repo.findById(id, db);
+  if (!existing) throw new NotFoundError(NOT_FOUND);
+
+  await writeCategory(db, id, { status: parsed.data }, existing.status);
+  const fresh = await repo.findWithCount(id, db);
+  if (!fresh) throw new NotFoundError(NOT_FOUND);
+  return { category: toAdminCategory(fresh), previousSlug: existing.slug };
+}

@@ -24,6 +24,7 @@ import { PRODUCT_STATUSES } from "@/lib/domain/constants";
 import { cn } from "@/lib/utils/cn";
 import { ADMIN_PRODUCT_PAGE_SIZE } from "@/features/products/admin/query";
 import type { AdminProduct } from "@/features/products/admin/types";
+import type { CategoryOption } from "@/features/categories/types";
 import { ProductFormModal } from "./product-form-modal";
 import { ariaSort, getProductColumns } from "./product-columns";
 
@@ -51,7 +52,7 @@ export function ProductDataTable({
   categories,
 }: {
   products: AdminProduct[];
-  categories: string[];
+  categories: CategoryOption[];
 }) {
   const searchParams = useSearchParams();
 
@@ -158,8 +159,6 @@ export function ProductDataTable({
   const pageIndex = Math.min(pagination.pageIndex, pageCount - 1);
   const rows = table.getRowModel().rows;
   const categoryValue = filterValue("category");
-  const categoryOptions =
-    categoryValue && !categories.includes(categoryValue) ? [...categories, categoryValue] : categories;
 
   return (
     <div className="flex flex-col gap-5">
@@ -200,9 +199,9 @@ export function ProductDataTable({
         />
         <Select label="Category" value={categoryValue} onChange={(e) => setColumnFilter("category", e.target.value)}>
           <option value="">All categories</option>
-          {categoryOptions.map((c) => (
-            <option key={c} value={c}>
-              {c}
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.status === "active" ? c.name : `${c.name} (${c.status})`}
             </option>
           ))}
         </Select>

@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "@/lib/db/testing";
-import { orderItems, orders, products, users } from "@/lib/db/schema";
+import { categories, orderItems, orders, products, users } from "@/lib/db/schema";
 import {
   dbError,
+  insertCategory,
   insertOrder,
   insertProduct,
   insertUser,
@@ -74,12 +75,9 @@ describe("products constraints (PROD-06, PROD-07)", () => {
     );
   });
 
-  it("rejects blank name and category", async () => {
+  it("rejects blank name", async () => {
     expect(await dbError(insertProduct(db, { name: "   " }))).toMatch(
       /products_name_check/,
-    );
-    expect(await dbError(insertProduct(db, { category: "" }))).toMatch(
-      /products_category_check/,
     );
   });
 });
@@ -365,5 +363,67 @@ describe("history retention (ORD-05: archive, never delete)", () => {
     expect(
       await dbError(db.delete(users).where(eq(users.id, u.id))),
     ).toMatch(FK);
+  });
+});
+
+describe("categories constraints (CAT-02, CAT-04, CAT-05, CAT-09)", () => {
+  it("defaults to active", async () => {
+    const c = await insertCategory(db);
+    expect(c.status).toBe("active");
+  });
+
+  it("CAT-02: rejects a duplicate name that differs only in case", async () => {
+    await insertCategory(db, { name: "Snacks", slug: "snacks" });
+    expect(await dbError(insertCategory(db, { name: "sNaCkS", slug: "other" }))).toMatch(
+      /categories_name_lower_unique|23505/,
+    );
+  });
+
+  it("CAT-02: rejects a duplicate slug", async () => {
+    await insertCategory(db, { name: "A", slug: "dup" });
+    expect(await dbError(insertCategory(db, { name: "B", slug: "dup" }))).toMatch(
+      /categories_slug_unique|23505/,
+    );
+  });
+
+  it("CAT-02: rejects a blank name", async () => {
+    expect(await dbError(insertCategory(db, { name: "   " }))).toMatch(/categories_name_check/);
+    expect(await dbError(insertCategory(db, { name: "" }))).toMatch(/categories_name_check/);
+  });
+
+  it("CAT-04: rejects an invalid status", async () => {
+    expect(await dbError(insertCategory(db, { status: "deleted" }))).toMatch(
+      /categories_status_check/,
+    );
+  });
+
+  it.each(["active", "inactive", "archived"])("CAT-04: accepts status %s", async (status) => {
+    await insertCategory(db, { status });
+  });
+
+  it("CAT-09: rejects a product with an unknown category_id", async () => {
+    expect(await dbError(insertProduct(db, { categoryId: ZERO }))).toMatch(FK);
+  });
+
+  it("CAT-09: rejects a product without a category_id", async () => {
+    expect(
+      await dbError(
+        db.execute(
+          sql`insert into products (slug, name, amount, stock) values ('nocat', 'x', '1.00', 1)`,
+        ),
+      ),
+    ).toMatch(/null value|not-null|23502/i);
+  });
+
+  it("CAT-05: deleting a category that is in use is rejected (RESTRICT)", async () => {
+    const p = await insertProduct(db);
+    expect(await dbError(db.delete(categories).where(eq(categories.id, p.categoryId)))).toMatch(FK);
+    expect(await db.select().from(categories)).toHaveLength(1);
+  });
+
+  it("an unused category can be deleted at the database level", async () => {
+    const c = await insertCategory(db);
+    await db.delete(categories).where(eq(categories.id, c.id));
+    expect(await db.select().from(categories)).toHaveLength(0);
   });
 });

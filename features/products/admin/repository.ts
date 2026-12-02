@@ -1,23 +1,32 @@
 import "server-only";
-import { and, asc, count, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, ilike, or, sql, type SQL } from "drizzle-orm";
 import { db as defaultDb, type Database } from "@/lib/db/client";
-import { products } from "@/lib/db/schema";
+import { categories, products } from "@/lib/db/schema";
 import { escapeLike } from "@/lib/utils/sql";
 import type { AdminProductQuery } from "./query";
 
 // Admin data access: ALL statuses, writes included. No delete (history
 // retention, PROD-07): products are archived instead.
 
-export type AdminProductRow = typeof products.$inferSelect;
+/** A bare products row (no join). */
+export type ProductRecord = typeof products.$inferSelect;
+/** Product plus its category name/status (inner join; category_id is NOT NULL). */
+export type AdminProductRow = ProductRecord & { categoryName: string; categoryStatus: string };
 export type AdminProductWrite = {
   slug: string;
   name: string;
   description: string | null;
-  category: string;
+  categoryId: string;
   stock: number;
   amount: string;
   status: string;
   image?: string | null;
+};
+
+const withCategory = {
+  ...getTableColumns(products),
+  categoryName: categories.name,
+  categoryStatus: categories.status,
 };
 
 function orderBy(sort: AdminProductQuery["sort"]) {
@@ -46,7 +55,7 @@ export async function listAll(
     const like = `%${escapeLike(query.q)}%`;
     conds.push(or(ilike(products.name, like), ilike(products.slug, like))!);
   }
-  if (query.category) conds.push(eq(products.category, query.category));
+  if (query.category) conds.push(eq(products.categoryId, query.category));
   if (query.status) conds.push(eq(products.status, query.status));
   const where = conds.length ? and(...conds) : undefined;
   const pageSize = Math.max(1, query.pageSize);
@@ -54,8 +63,9 @@ export async function listAll(
 
   const [items, totals] = await Promise.all([
     db
-      .select()
+      .select(withCategory)
       .from(products)
+      .innerJoin(categories, eq(categories.id, products.categoryId))
       .where(where)
       .orderBy(...orderBy(query.sort))
       .limit(pageSize)
@@ -67,11 +77,26 @@ export async function listAll(
 
 /** Every product (all statuses), newest update first. For the client-side admin table. */
 export async function listEvery(db: Database = defaultDb): Promise<AdminProductRow[]> {
-  return db.select().from(products).orderBy(...orderBy("updated"));
+  return db
+    .select(withCategory)
+    .from(products)
+    .innerJoin(categories, eq(categories.id, products.categoryId))
+    .orderBy(...orderBy("updated"));
 }
 
-export async function findById(id: string, db: Database = defaultDb) {
+export async function findById(id: string, db: Database = defaultDb): Promise<ProductRecord | null> {
   const rows = await db.select().from(products).where(eq(products.id, id)).limit(1);
+  return rows[0] ?? null;
+}
+
+/** Product with its category name/status. */
+export async function findDetailedById(id: string, db: Database = defaultDb): Promise<AdminProductRow | null> {
+  const rows = await db
+    .select(withCategory)
+    .from(products)
+    .innerJoin(categories, eq(categories.id, products.categoryId))
+    .where(eq(products.id, id))
+    .limit(1);
   return rows[0] ?? null;
 }
 
@@ -84,7 +109,7 @@ export async function slugExists(slug: string, db: Database = defaultDb): Promis
   return rows.length > 0;
 }
 
-export async function insert(values: AdminProductWrite, db: Database = defaultDb) {
+export async function insert(values: AdminProductWrite, db: Database = defaultDb): Promise<ProductRecord> {
   const [row] = await db.insert(products).values(values).returning();
   return row;
 }
@@ -93,7 +118,7 @@ export async function updateById(
   id: string,
   values: Partial<AdminProductWrite>,
   db: Database = defaultDb,
-) {
+): Promise<ProductRecord | null> {
   const [row] = await db.update(products).set(values).where(eq(products.id, id)).returning();
   return row ?? null;
 }
@@ -109,22 +134,13 @@ export async function updateByIdIfStock(
   values: Partial<AdminProductWrite>,
   expectedStock: number,
   db: Database = defaultDb,
-) {
+): Promise<ProductRecord | null> {
   const [row] = await db
     .update(products)
     .set(values)
     .where(and(eq(products.id, id), eq(products.stock, expectedStock)))
     .returning();
   return row ?? null;
-}
-
-/** Distinct categories across ALL statuses (admin filter dropdown / suggestions). */
-export async function listAllCategories(db: Database = defaultDb): Promise<string[]> {
-  const rows = await db
-    .selectDistinct({ name: products.category })
-    .from(products)
-    .orderBy(asc(products.category));
-  return rows.map((r) => r.name);
 }
 
 /** True when the error is a Postgres unique violation (23505). */

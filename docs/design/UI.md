@@ -171,6 +171,31 @@ Route: /admin
 - Sales charts.
 - Recent orders.
 
+### 3.7 Admin Categories
+
+Route: /admin/categories (sidebar item "Categories", after Products)
+
+#### Layout
+- Data table: name (with description), slug, status badge, product count
+  (non-archived), updated date, row actions. Sortable columns, client-side
+  paging.
+- Filters: search by name/slug, status.
+- "New category" button opens a modal form (name, slug, description,
+  status). Slug is optional and generated from the name when blank.
+- Row actions: Edit, Activate/Deactivate, Archive (with confirmation),
+  Restore. No delete.
+
+#### States
+- Empty ("No categories yet"), no matches, loading skeleton, error boundary.
+- Field errors inline (duplicate name or slug). Archiving a category that
+  still has non-archived products shows the server error as a toast
+  (e.g. "Cannot archive "Snacks": 3 products still use it...").
+
+#### Storefront effect
+- Inactive or archived categories disappear from category tiles and filters,
+  and their products are hidden. The product form lists active categories
+  only (plus the product's current one, labeled e.g. "Snacks (inactive)").
+
 ## 4. Reusable UI Components
 
 ### Product Card

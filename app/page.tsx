@@ -22,19 +22,19 @@ const SLIDES: HeroSlide[] = [
     image: "/brand/hero-2.svg",
     title: "Fresh pantry staples",
     description: "Sauces, vinegars, and everyday essentials made the traditional way.",
-    cta: { label: "Browse pantry", href: "/products?category=Pantry" },
+    cta: { label: "Browse pantry", href: "/products?category=pantry" },
   },
   {
     image: "/brand/hero-3.svg",
     title: "Snacks worth sharing",
     description: "Crunchy, sweet, and made for the group chat and the road trip.",
-    cta: { label: "Browse snacks", href: "/products?category=Snacks" },
+    cta: { label: "Browse snacks", href: "/products?category=snacks" },
   },
   {
     image: "/brand/hero-4.svg",
     title: "Home and self-care",
     description: "Handwoven decor and natural body care with a story.",
-    cta: { label: "Browse home", href: "/products?category=Home" },
+    cta: { label: "Browse home", href: "/products?category=home" },
   },
 ];
 

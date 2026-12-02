@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { PRODUCT_STATUSES } from "@/lib/domain/constants";
 import { fromCents, toCents } from "@/lib/domain/money";
+import { UUID_RE } from "@/lib/utils/uuid";
 
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const MAX_STOCK = 2_147_483_647; // Postgres integer
@@ -44,11 +45,11 @@ export const productInputSchema = z.object({
     blankToUndefined,
     z.string().trim().max(5000, "Description must be 5000 characters or fewer.").optional(),
   ),
-  category: z
+  categoryId: z
     .string({ error: "Category is required." })
     .trim()
     .min(1, "Category is required.")
-    .max(100, "Category must be 100 characters or fewer."),
+    .regex(UUID_RE, "Choose a valid category."),
   stock: z
     .string({ error: "Stock is required." })
     .trim()
@@ -75,7 +76,7 @@ export type ProductFormValues = {
   name: string;
   slug: string;
   description: string;
-  category: string;
+  categoryId: string;
   stock: string;
   amount: string;
   status: string;
@@ -108,7 +109,7 @@ export function productValuesFromFormData(fd: FormData): ProductFormValues {
     name: s("name"),
     slug: s("slug"),
     description: s("description"),
-    category: s("category"),
+    categoryId: s("categoryId"),
     stock: s("stock"),
     amount: s("amount"),
     status: s("status"),

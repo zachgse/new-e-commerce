@@ -8,6 +8,13 @@
       "when": 1796056180926,
       "tag": "0000_magenta_young_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796218126238,
+      "tag": "0001_add_categories",
+      "breakpoints": true
     }
   ]
 }

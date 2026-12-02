@@ -1,4 +1,4 @@
-import type { ProductStatus } from "@/lib/domain/constants";
+import type { CategoryStatus, ProductStatus } from "@/lib/domain/constants";
 
 /** Stock at or below this (but above 0) is flagged "Low stock" in the admin UI. */
 export const LOW_STOCK_THRESHOLD = 5;
@@ -9,7 +9,10 @@ export type AdminProduct = {
   slug: string;
   name: string;
   description: string | null;
+  categoryId: string;
+  /** Category name (joined). */
   category: string;
+  categoryStatus: CategoryStatus;
   image: string | null;
   /** Decimal string with 2 places, e.g. "199.00". */
   amount: string;

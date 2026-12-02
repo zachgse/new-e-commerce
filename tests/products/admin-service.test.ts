@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "@/lib/db/testing";
-import { products } from "@/lib/db/schema";
+import { categories, products } from "@/lib/db/schema";
 import {
   createProduct,
   getAdminProduct,
+  listAdminCategories,
   listAdminProducts,
   setProductStatus,
   updateProduct,
@@ -14,7 +15,7 @@ import {
 import type { AdminProductQuery } from "@/features/products/admin/query";
 import type { StorageAdapter, StorageFile } from "@/lib/storage/types";
 import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/lib/errors";
-import { insertProduct, truncateAll, type TestDb } from "../helpers/db";
+import { insertCategory, insertProduct, truncateAll, type TestDb } from "../helpers/db";
 import { asDb, rejection } from "../helpers/orders";
 
 let db: TestDb;
@@ -25,8 +26,10 @@ beforeAll(async () => {
 afterAll(async () => {
   await close();
 });
+let catId: string;
 beforeEach(async () => {
   await truncateAll(db);
+  catId = (await insertCategory(db, { name: "Kitchen", slug: "kitchen" })).id;
 });
 
 class FakeStorage implements StorageAdapter {
@@ -67,7 +70,7 @@ const valid = (over: Record<string, string> = {}) => ({
   name: "Blue Mug",
   slug: "",
   description: "A mug",
-  category: "kitchen",
+  categoryId: catId,
   stock: "5",
   amount: "12.5",
   status: "active",
@@ -113,8 +116,9 @@ describe("createProduct validation (PROD-04/05/06)", () => {
     ["missing name", { name: "" }, "name"],
     ["whitespace name", { name: "   " }, "name"],
     ["name > 255", { name: "x".repeat(256) }, "name"],
-    ["missing category", { category: "" }, "category"],
-    ["category > 100", { category: "c".repeat(101) }, "category"],
+    ["missing category", { categoryId: "" }, "categoryId"],
+    ["malformed category id", { categoryId: "not-a-uuid" }, "categoryId"],
+    ["unknown category id", { categoryId: "33333333-3333-4333-8333-333333333333" }, "categoryId"],
     ["missing stock", { stock: "" }, "stock"],
     ["negative stock", { stock: "-1" }, "stock"],
     ["fractional stock", { stock: "1.5" }, "stock"],
@@ -314,7 +318,7 @@ describe("images (PROD-08, D10)", () => {
     const oldPath = product.image!.slice("/media/".length);
     const failing = new Proxy(asDb(db), {
       get(t, prop, r) {
-        if (prop === "update") {
+        if (prop === "transaction") {
           return () => {
             throw new Error("boom");
           };
@@ -337,7 +341,7 @@ describe("images (PROD-08, D10)", () => {
     const storage = new FakeStorage();
     const failing = new Proxy(asDb(db), {
       get(t, prop, r) {
-        if (prop === "insert") {
+        if (prop === "transaction") {
           return () => {
             throw new Error("boom");
           };
@@ -433,5 +437,187 @@ describe("admin listing", () => {
     expect(only.items.map((i) => i.name)).toEqual(["Archived one"]);
     const search = await listAdminProducts(admin, { ...base, q: "100%" }, deps());
     expect(search.total).toBe(0); // LIKE wildcards are escaped
+  });
+});
+
+describe("product <-> category (CAT-09, D9)", () => {
+  const UNKNOWN = "33333333-3333-4333-8333-333333333333";
+  const catOf = async (id: string) =>
+    (await db.select({ c: products.categoryId }).from(products).where(eq(products.id, id)))[0].c;
+
+  it("create: missing categoryId -> fieldErrors.categoryId", async () => {
+    const raw = { ...valid() } as Record<string, unknown>;
+    delete raw.categoryId;
+    const e = (await rejection(createProduct(admin, raw, null, deps()))) as ValidationError;
+    expect(e.fieldErrors.categoryId).toBeTruthy();
+    expect(await db.select().from(products)).toHaveLength(0);
+  });
+
+  it("create: unknown categoryId -> fieldErrors.categoryId", async () => {
+    const e = (await rejection(
+      createProduct(admin, valid({ categoryId: UNKNOWN }), null, deps()),
+    )) as ValidationError;
+    expect(e.fieldErrors.categoryId).toBeTruthy();
+    expect(await db.select().from(products)).toHaveLength(0);
+  });
+
+  it.each(["inactive", "archived"])("create: a %s category is rejected", async (status) => {
+    const c = await insertCategory(db, { status });
+    const storage = new FakeStorage();
+    const e = (await rejection(
+      createProduct(admin, valid({ categoryId: c.id }), png(), deps(storage)),
+    )) as ValidationError;
+    expect(e.fieldErrors.categoryId).toBeTruthy();
+    expect(await db.select().from(products)).toHaveLength(0);
+    expect(storage.files.size).toBe(0);
+  });
+
+  it("create: an active category works and the admin DTO carries id, name and status", async () => {
+    const { product } = await createProduct(admin, valid(), null, deps());
+    expect(product).toMatchObject({ categoryId: catId, category: "Kitchen", categoryStatus: "active" });
+  });
+
+  it("update: unknown categoryId -> fieldErrors.categoryId and nothing saved", async () => {
+    const p = await insertProduct(db, { categoryId: catId, name: "Keep" });
+    const e = (await rejection(
+      updateProduct(admin, p.id, valid({ categoryId: UNKNOWN, name: "Changed" }), null, deps()),
+    )) as ValidationError;
+    expect(e.fieldErrors.categoryId).toBeTruthy();
+    expect(await catOf(p.id)).toBe(catId);
+    expect((await stockOf(p.id)).name).toBe("Keep");
+  });
+
+  it("update: missing categoryId -> fieldErrors.categoryId", async () => {
+    const p = await insertProduct(db, { categoryId: catId });
+    const raw = { ...valid() } as Record<string, unknown>;
+    delete raw.categoryId;
+    const e = (await rejection(updateProduct(admin, p.id, raw, null, deps()))) as ValidationError;
+    expect(e.fieldErrors.categoryId).toBeTruthy();
+  });
+
+  it("update: keeping the already-inactive current category is allowed", async () => {
+    const inactive = await insertCategory(db, { name: "Dormant", slug: "dormant", status: "inactive" });
+    const p = await insertProduct(db, { categoryId: inactive.id, name: "Old" });
+    const r = await updateProduct(admin, p.id, valid({ categoryId: inactive.id, name: "New" }), null, deps());
+    expect(r.product).toMatchObject({ name: "New", categoryId: inactive.id, categoryStatus: "inactive" });
+  });
+
+  it("update: switching TO an inactive category is rejected", async () => {
+    const inactive = await insertCategory(db, { name: "Dormant", slug: "dormant", status: "inactive" });
+    const p = await insertProduct(db, { categoryId: catId });
+    const e = (await rejection(
+      updateProduct(admin, p.id, valid({ categoryId: inactive.id }), null, deps()),
+    )) as ValidationError;
+    expect(e.fieldErrors.categoryId).toBeTruthy();
+    expect(await catOf(p.id)).toBe(catId);
+  });
+
+  it("update: switching from an inactive category to an active one is allowed", async () => {
+    const inactive = await insertCategory(db, { name: "Dormant", slug: "dormant", status: "inactive" });
+    const p = await insertProduct(db, { categoryId: inactive.id });
+    const r = await updateProduct(admin, p.id, valid({ categoryId: catId }), null, deps());
+    expect(r.product.categoryId).toBe(catId);
+  });
+
+  it("listAdminCategories returns every status and requires an admin", async () => {
+    await insertCategory(db, { name: "Zed", slug: "zed", status: "archived" });
+    const list = await listAdminCategories(admin, deps());
+    expect(list.map((c) => [c.name, c.status])).toEqual([
+      ["Kitchen", "active"],
+      ["Zed", "archived"],
+    ]);
+    expect(await rejection(listAdminCategories(actorWith({ role: "customer" }), deps()))).toBeInstanceOf(ForbiddenError);
+  });
+
+  it("admin list filter by category id returns only that category's products", async () => {
+    const other = await insertCategory(db, { name: "Other", slug: "other" });
+    await insertProduct(db, { slug: "in-kitchen", categoryId: catId });
+    await insertProduct(db, { slug: "in-other", categoryId: other.id });
+    const r = await listAdminProducts(
+      admin,
+      { page: 1, pageSize: 10, sort: "updated", category: other.id } as AdminProductQuery,
+      deps(),
+    );
+    expect(r.items.map((p) => p.slug)).toEqual(["in-other"]);
+  });
+});
+
+describe("products in an archived category (CAT-06)", () => {
+  /** Archive the product first, then the category (the only legal order). */
+  async function archivedPair() {
+    const cat = await insertCategory(db, { name: "Gone", slug: "gone" });
+    const p = await insertProduct(db, { categoryId: cat.id, name: "Orphan" });
+    await setProductStatus(admin, p.id, "archived", deps());
+    await db.update(categories).set({ status: "archived" }).where(eq(categories.id, cat.id));
+    return { cat, p };
+  }
+  const MSG = 'Its category "Gone" is archived. Reactivate the category or move the product first.';
+
+  it.each(["active", "inactive"])("setProductStatus %s is rejected and nothing changes", async (status) => {
+    const { p } = await archivedPair();
+    const e = (await rejection(setProductStatus(admin, p.id, status, deps()))) as ValidationError;
+    expect(e).toBeInstanceOf(ValidationError);
+    expect(e.message).toBe(MSG);
+    expect(e.fieldErrors.status).toBe(MSG);
+    expect((await stockOf(p.id)).status).toBe("archived");
+  });
+
+  it("archiving the product is allowed (re-archive)", async () => {
+    const { p } = await archivedPair();
+    const r = await setProductStatus(admin, p.id, "archived", deps());
+    expect(r.product.status).toBe("archived");
+  });
+
+  it("archiving an active product is allowed even if its category is archived underneath", async () => {
+    const cat = await insertCategory(db, { name: "Gone", slug: "gone" });
+    const p = await insertProduct(db, { categoryId: cat.id });
+    await db.update(categories).set({ status: "archived" }).where(eq(categories.id, cat.id));
+    const r = await setProductStatus(admin, p.id, "archived", deps());
+    expect(r.product.status).toBe("archived");
+  });
+
+  it("in an inactive category, set active is allowed", async () => {
+    const cat = await insertCategory(db, { name: "Dormant", slug: "dormant", status: "inactive" });
+    const p = await insertProduct(db, { categoryId: cat.id, status: "inactive" });
+    const r = await setProductStatus(admin, p.id, "active", deps());
+    expect(r.product).toMatchObject({ status: "active", categoryStatus: "inactive" });
+  });
+
+  it.each(["active", "inactive"])("updateProduct keeping the archived category with status %s is rejected", async (status) => {
+    const { cat, p } = await archivedPair();
+    const e = (await rejection(
+      updateProduct(admin, p.id, valid({ categoryId: cat.id, status, name: "Changed" }), null, deps()),
+    )) as ValidationError;
+    expect(e.fieldErrors.status).toBe(
+      "This product's category is archived. Archive the product, or move it to an active category.",
+    );
+    expect(await stockOf(p.id)).toMatchObject({ name: "Orphan", status: "archived" });
+  });
+
+  it("updateProduct keeping the archived category with status archived succeeds", async () => {
+    const { cat, p } = await archivedPair();
+    const r = await updateProduct(
+      admin,
+      p.id,
+      valid({ categoryId: cat.id, status: "archived", name: "Renamed" }),
+      null,
+      deps(),
+    );
+    expect(r.product).toMatchObject({ name: "Renamed", status: "archived", categoryStatus: "archived" });
+  });
+
+  it("updateProduct moving to a different archived category -> fieldErrors.categoryId", async () => {
+    const { p } = await archivedPair();
+    const other = await insertCategory(db, { name: "Other Gone", slug: "other-gone", status: "archived" });
+    const e = (await rejection(
+      updateProduct(admin, p.id, valid({ categoryId: other.id, status: "archived" }), null, deps()),
+    )) as ValidationError;
+    expect(e.fieldErrors.categoryId).toBeTruthy();
+  });
+
+  it("updateProduct moving to an active category reactivates fine", async () => {
+    const { p } = await archivedPair();
+    const r = await updateProduct(admin, p.id, valid({ categoryId: catId, status: "active" }), null, deps());
+    expect(r.product).toMatchObject({ status: "active", categoryId: catId });
   });
 });

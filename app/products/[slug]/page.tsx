@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ProductGallery } from "@/components/products/product-gallery";
 import { ProductGrid, ProductGridSkeleton } from "@/components/products/product-grid";
@@ -53,7 +54,7 @@ async function Detail({ params }: { params: PageProps<"/products/[slug]">["param
           { label: "Products", href: "/products" },
           {
             label: product.category,
-            href: `/products?category=${encodeURIComponent(product.category)}`,
+            href: `/products?category=${encodeURIComponent(product.categorySlug)}`,
           },
           { label: product.name },
         ]}
@@ -61,9 +62,12 @@ async function Detail({ params }: { params: PageProps<"/products/[slug]">["param
       <div className="mt-6 grid gap-8 md:grid-cols-2 lg:gap-12">
         <ProductGallery images={product.image ? [product.image] : []} name={product.name} />
         <div className="flex flex-col gap-4">
-          <p className="text-sm font-medium tracking-wide text-brand uppercase">
+          <Link
+            href={`/products?category=${encodeURIComponent(product.categorySlug)}`}
+            className="w-fit text-sm font-medium tracking-wide text-brand uppercase hover:underline"
+          >
             {product.category}
-          </p>
+          </Link>
           <h1 className="text-3xl font-bold">{product.name}</h1>
           <p className="text-2xl font-semibold text-brand">{formatMoney(product.priceCents)}</p>
           <PurchasePanel product={product} />

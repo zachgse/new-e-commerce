@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { createTestDb } from "@/lib/db/testing";
-import { orders, products, users } from "@/lib/db/schema";
+import { categories, orders, products, users } from "@/lib/db/schema";
 
 export type TestDb = Awaited<ReturnType<typeof createTestDb>>["db"];
 
@@ -18,19 +18,51 @@ export async function insertUser(
   return u;
 }
 
+export async function insertCategory(
+  db: TestDb,
+  over: Partial<typeof categories.$inferInsert> = {},
+) {
+  const id = uniq();
+  const [c] = await db
+    .insert(categories)
+    .values({ name: `Category ${id}`, slug: `category-${id}`, ...over })
+    .returning();
+  return c;
+}
+
+const slugOf = (name: string) =>
+  name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || uniq();
+
+/**
+ * Insert a product. `category` is a shorthand: the category with that name
+ * (case-insensitive) is reused or created as active. An explicit `categoryId`
+ * wins; with neither, the default "misc" category is used.
+ */
 export async function insertProduct(
   db: TestDb,
-  over: Partial<typeof products.$inferInsert> = {},
+  over: Partial<typeof products.$inferInsert> & { category?: string } = {},
 ) {
+  const { category = "misc", ...rest } = over;
+  let categoryId = rest.categoryId;
+  if (!categoryId) {
+    // Race-safe so parallel fixtures can share the default category.
+    await db.execute(
+      sql`insert into categories (name, slug) values (${category}, ${slugOf(category)}) on conflict do nothing`,
+    );
+    const found = await db.execute(
+      sql`select id from categories where lower(name) = lower(${category}) limit 1`,
+    );
+    categoryId = (found.rows as { id: string }[])[0].id;
+  }
   const [p] = await db
     .insert(products)
     .values({
       slug: `p-${uniq()}`,
       name: "Widget",
-      category: "misc",
       amount: "10.00",
       stock: 5,
-      ...over,
+      ...rest,
+      categoryId,
     })
     .returning();
   return p;
@@ -63,7 +95,7 @@ export async function insertOrder(
 /** Remove all rows (children first), keep the schema, reset order numbers. */
 export async function truncateAll(db: TestDb) {
   await db.execute(
-    sql`truncate order_status_history, order_items, orders, products, sessions, accounts, verifications, users cascade`,
+    sql`truncate order_status_history, order_items, orders, products, categories, sessions, accounts, verifications, users cascade`,
   );
   await db.execute(sql`alter sequence order_number_seq restart with 1`);
 }

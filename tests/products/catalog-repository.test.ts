@@ -2,15 +2,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "@/lib/db/testing";
-import { products } from "@/lib/db/schema";
+import { categories, products } from "@/lib/db/schema";
 import {
   getActiveBySlug,
   listActive,
   listCategories,
   listRelated,
   listTrending,
+  resolveCategoryId,
 } from "@/features/products/repositories/product-repository";
-import { insertProduct, truncateAll, type TestDb } from "../helpers/db";
+import { insertCategory, insertProduct, truncateAll, type TestDb } from "../helpers/db";
 import { asDb } from "../helpers/orders";
 
 let db: TestDb;
@@ -161,5 +162,147 @@ describe("listRelated / listTrending visibility", () => {
     await seed();
     const t = await listTrending(1, D());
     expect(t.map((p) => p.slug)).toEqual(["bag-ok"]);
+  });
+});
+
+describe("category status hides products (CAT-10, CAT-11, D9)", () => {
+  /** Same product shape in three categories: active, inactive, archived. */
+  async function seedByCategoryStatus() {
+    const act = await insertCategory(db, { name: "Active Cat", slug: "active-cat" });
+    const ina = await insertCategory(db, { name: "Inactive Cat", slug: "inactive-cat", status: "inactive" });
+    const arc = await insertCategory(db, { name: "Archived Cat", slug: "archived-cat", status: "archived" });
+    await insertProduct(db, { slug: "p-act", name: "Gadget A", categoryId: act.id, stock: 2, image: "/a.png" });
+    await insertProduct(db, { slug: "p-act-2", name: "Gadget A2", categoryId: act.id, stock: 2 });
+    await insertProduct(db, { slug: "p-ina", name: "Gadget I", categoryId: ina.id, stock: 2, image: "/i.png" });
+    await insertProduct(db, { slug: "p-arc", name: "Gadget R", categoryId: arc.id, stock: 2 });
+    return { act, ina, arc };
+  }
+
+  it("listActive hides products whose category is inactive or archived, and total matches", async () => {
+    await seedByCategoryStatus();
+    const r = await listActive(base, D());
+    expect(slugs(r.items)).toEqual(["p-act", "p-act-2"]);
+    expect(r.total).toBe(2);
+  });
+
+  it("search (q) does not return products in a non-active category", async () => {
+    await seedByCategoryStatus();
+    const r = await listActive({ ...base, q: "gadget" }, D());
+    expect(slugs(r.items)).toEqual(["p-act", "p-act-2"]);
+    expect(r.total).toBe(2);
+  });
+
+  it("filtering by an inactive or archived category slug returns nothing", async () => {
+    await seedByCategoryStatus();
+    for (const category of ["inactive-cat", "archived-cat"]) {
+      const r = await listActive({ ...base, category }, D());
+      expect(r.items).toEqual([]);
+      expect(r.total).toBe(0);
+    }
+  });
+
+  it("getActiveBySlug returns null for products in a non-active category", async () => {
+    await seedByCategoryStatus();
+    expect((await getActiveBySlug("p-act", D()))?.slug).toBe("p-act");
+    expect(await getActiveBySlug("p-ina", D())).toBeNull();
+    expect(await getActiveBySlug("p-arc", D())).toBeNull();
+  });
+
+  it("listTrending excludes products in a non-active category", async () => {
+    await seedByCategoryStatus();
+    expect(slugs(await listTrending(10, D()))).toEqual(["p-act", "p-act-2"]);
+  });
+
+  it("listRelated is scoped to the category and empties once the category is no longer active", async () => {
+    const { act } = await seedByCategoryStatus();
+    const self = (await getActiveBySlug("p-act", D()))!;
+    expect(slugs(await listRelated(self, 10, D()))).toEqual(["p-act-2"]);
+    await db.update(categories).set({ status: "inactive" }).where(eq(categories.id, act.id));
+    expect(await listRelated({ id: self.id, categoryId: act.id }, 10, D())).toEqual([]);
+  });
+
+  it("listCategories returns only active categories with visible products, with correct counts", async () => {
+    const { act } = await seedByCategoryStatus();
+    await insertCategory(db, { name: "Empty Cat", slug: "empty-cat" });
+    const cats = await listCategories(D());
+    expect(cats).toHaveLength(1);
+    expect(cats[0]).toMatchObject({ id: act.id, name: "Active Cat", slug: "active-cat", count: 2, image: "/a.png" });
+  });
+
+  it("deactivating a category hides its products and drops it from listCategories; reactivating restores both", async () => {
+    const { act } = await seedByCategoryStatus();
+    await db.update(categories).set({ status: "inactive" }).where(eq(categories.id, act.id));
+    expect((await listActive(base, D())).total).toBe(0);
+    expect(await listCategories(D())).toEqual([]);
+    await db.update(categories).set({ status: "active" }).where(eq(categories.id, act.id));
+    expect((await listActive(base, D())).total).toBe(2);
+    expect(await listCategories(D())).toHaveLength(1);
+  });
+
+  it("an active category product still needs status active and stock > 0", async () => {
+    const c = await insertCategory(db, { name: "Mixed", slug: "mixed" });
+    await insertProduct(db, { slug: "m-ok", categoryId: c.id, stock: 1 });
+    await insertProduct(db, { slug: "m-oos", categoryId: c.id, stock: 0 });
+    await insertProduct(db, { slug: "m-inactive", categoryId: c.id, stock: 1, status: "inactive" });
+    expect(slugs((await listActive(base, D())).items)).toEqual(["m-ok"]);
+    expect((await listCategories(D()))[0].count).toBe(1);
+  });
+});
+
+describe("?category= filter: slug first, then case-insensitive name (CAT-10)", () => {
+  async function seedCats() {
+    const shoes = await insertCategory(db, { name: "Running Shoes", slug: "shoes" });
+    const bags = await insertCategory(db, { name: "Bags & Packs", slug: "bags" });
+    await insertProduct(db, { slug: "s1", categoryId: shoes.id });
+    await insertProduct(db, { slug: "b1", categoryId: bags.id });
+    return { shoes, bags };
+  }
+
+  it("matches by slug", async () => {
+    await seedCats();
+    expect(slugs((await listActive({ ...base, category: "shoes" }, D())).items)).toEqual(["s1"]);
+  });
+
+  it("matches the slug case-insensitively", async () => {
+    await seedCats();
+    expect(slugs((await listActive({ ...base, category: "SHOES" }, D())).items)).toEqual(["s1"]);
+  });
+
+  it("falls back to a case-insensitive name match", async () => {
+    await seedCats();
+    expect(slugs((await listActive({ ...base, category: "running shoes" }, D())).items)).toEqual(["s1"]);
+    expect(slugs((await listActive({ ...base, category: "BAGS & PACKS" }, D())).items)).toEqual(["b1"]);
+  });
+
+  it("a slug match wins over another category name", async () => {
+    const a = await insertCategory(db, { name: "Alpha", slug: "beta" });
+    const b = await insertCategory(db, { name: "beta", slug: "gamma" });
+    await insertProduct(db, { slug: "pa", categoryId: a.id });
+    await insertProduct(db, { slug: "pb", categoryId: b.id });
+    expect(await resolveCategoryId("beta", D())).toBe(a.id);
+    expect(slugs((await listActive({ ...base, category: "beta" }, D())).items)).toEqual(["pa"]);
+  });
+
+  it("an unknown value returns an empty result, not everything", async () => {
+    await seedCats();
+    const r = await listActive({ ...base, category: "does-not-exist" }, D());
+    expect(r.items).toEqual([]);
+    expect(r.total).toBe(0);
+    expect(await resolveCategoryId("does-not-exist", D())).toBeNull();
+  });
+
+  it("combines with q and price filters", async () => {
+    const c = await insertCategory(db, { name: "Mix", slug: "mix" });
+    await insertProduct(db, { slug: "cheap-red", name: "Red Thing", categoryId: c.id, amount: "5.00" });
+    await insertProduct(db, { slug: "dear-red", name: "Red Item", categoryId: c.id, amount: "50.00" });
+    await insertProduct(db, { slug: "dear-blue", name: "Blue Item", categoryId: c.id, amount: "50.00" });
+    const r = await listActive({ ...base, category: "mix", q: "red", minPriceCents: 1000 }, D());
+    expect(slugs(r.items)).toEqual(["dear-red"]);
+  });
+
+  it("rows carry the category id, name and slug", async () => {
+    const { shoes } = await seedCats();
+    const r = await listActive({ ...base, category: "shoes" }, D());
+    expect(r.items[0]).toMatchObject({ categoryId: shoes.id, categoryName: "Running Shoes", categorySlug: "shoes" });
   });
 });

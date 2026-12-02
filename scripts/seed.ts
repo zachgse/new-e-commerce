@@ -5,7 +5,7 @@ import { hashPassword } from "better-auth/crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "../lib/db/schema";
-import type { ProductStatus } from "../lib/domain/constants";
+import type { CategoryStatus, ProductStatus } from "../lib/domain/constants";
 
 try {
   process.loadEnvFile();
@@ -23,6 +23,21 @@ type SeedProduct = {
   description: string;
   status?: ProductStatus;
 };
+
+type SeedCategory = {
+  slug: string;
+  name: string;
+  description: string;
+  status: CategoryStatus;
+};
+
+const CATEGORIES: SeedCategory[] = [
+  { slug: "snacks", name: "Snacks", description: "Chips, wafers, and sweet treats.", status: "active" },
+  { slug: "beverages", name: "Beverages", description: "Coffee, juices, and teas.", status: "active" },
+  { slug: "pantry", name: "Pantry", description: "Sauces, condiments, and cooking staples.", status: "active" },
+  { slug: "home", name: "Home", description: "Handcrafted home goods and decor.", status: "active" },
+  { slug: "beauty", name: "Beauty", description: "Natural skin and body care.", status: "active" },
+];
 
 const PRODUCTS: SeedProduct[] = [
   // Snacks
@@ -161,6 +176,19 @@ async function main() {
       );
     }
 
+    const categoryIds = new Map<string, string>();
+    for (const c of CATEGORIES) {
+      await db
+        .insert(schema.categories)
+        .values(c)
+        .onConflictDoNothing({ target: schema.categories.slug });
+      const [row] = await db
+        .select({ id: schema.categories.id })
+        .from(schema.categories)
+        .where(eq(schema.categories.slug, c.slug));
+      categoryIds.set(c.name, row.id);
+    }
+
     const imgDir = path.join(process.cwd(), "public", "seed", "products");
     mkdirSync(imgDir, { recursive: true });
     let inserted = 0;
@@ -173,7 +201,7 @@ async function main() {
         .values({
           slug: p.slug,
           name: p.name,
-          category: p.category,
+          categoryId: categoryIds.get(p.category)!,
           amount: p.amount,
           stock: p.stock,
           description: p.description,

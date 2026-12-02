@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Menu, Package, ShoppingBag, Users } from "lucide-react";
+import { LayoutDashboard, Menu, Package, ShoppingBag, Tags, Users } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { Drawer } from "@/components/ui/drawer";
 
 const ITEMS = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
   { href: "/admin/products", label: "Products", icon: Package, exact: false },
+  { href: "/admin/categories", label: "Categories", icon: Tags, exact: false },
   { href: "/admin/orders", label: "Orders", icon: ShoppingBag, exact: false },
   { href: "/admin/users", label: "Users", icon: Users, exact: false },
 ] as const;

@@ -95,11 +95,21 @@ export function getProductColumns(onEdit: (product: AdminProduct) => void): Colu
       ),
     },
     {
-      accessorKey: "category",
+      // Sorts/shows the category name; the filter value is the category id.
+      id: "category",
+      accessorFn: (p) => p.category,
       header: ({ column }) => <SortableHeader column={column}>Category</SortableHeader>,
       sortingFn: "text",
-      filterFn: "equalsString",
+      filterFn: (row, _id, value: string) => row.original.categoryId === value,
       enableGlobalFilter: false,
+      cell: ({ row }) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span>{row.original.category}</span>
+          {row.original.categoryStatus !== "active" ? (
+            <span className="text-xs text-ink-muted">({row.original.categoryStatus})</span>
+          ) : null}
+        </div>
+      ),
     },
     {
       accessorKey: "priceCents",

@@ -21,6 +21,14 @@ async function Results({ searchParams }: { searchParams: PageProps<"/products">[
   const query = parseCatalogQuery(await searchParams);
   const [categories, result] = await Promise.all([getCategories(), listProducts(query)]);
 
+  // ?category= is a slug (or, for old links, a name): resolve it against the active list.
+  const wanted = query.category?.toLowerCase();
+  const selected = wanted
+    ? (categories.find((c) => c.slug === wanted) ??
+      categories.find((c) => c.name.toLowerCase() === wanted))
+    : undefined;
+  const filterQuery = selected ? { ...query, category: selected.slug } : query;
+
   const hasFilters = Boolean(
     query.q ||
       query.category ||
@@ -30,12 +38,12 @@ async function Results({ searchParams }: { searchParams: PageProps<"/products">[
 
   return (
     <div className="flex flex-col gap-6">
-      <ProductFilters query={query} categories={categories} />
+      <ProductFilters query={filterQuery} categories={categories} />
       <div className="min-w-0">
         <p role="status" className="mb-4 text-sm text-ink-muted">
           {result.total} {result.total === 1 ? "product" : "products"}
           {query.q ? <> for &ldquo;{query.q}&rdquo;</> : null}
-          {query.category ? <> in {query.category}</> : null}
+          {query.category ? <> in {selected?.name ?? query.category}</> : null}
         </p>
         <ProductGrid
           products={result.items}

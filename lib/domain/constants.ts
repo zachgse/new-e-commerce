@@ -25,6 +25,9 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const PRODUCT_STATUSES = ["active", "inactive", "archived"] as const;
 export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
 
+export const CATEGORY_STATUSES = ["active", "inactive", "archived"] as const;
+export type CategoryStatus = (typeof CATEGORY_STATUSES)[number];
+
 export const USER_ROLES = ["admin", "customer"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
