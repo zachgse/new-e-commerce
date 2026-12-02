@@ -3,7 +3,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import { toCents } from "@/lib/domain/money";
 import { categoriesTag, productsTag, productTag } from "../cache";
 import * as repo from "../repositories/product-repository";
-import type { CatalogQuery } from "../schemas/catalog-query";
+import { parseCatalogQuery, type CatalogQuery } from "../schemas/catalog-query";
 import type { CatalogCategory, CatalogPage, CatalogProduct } from "../types";
 
 /** Row -> UI-safe DTO. Exported for tests and for the admin side to reuse. */
@@ -38,6 +38,17 @@ export async function listProducts(query: CatalogQuery): Promise<CatalogPage> {
     pageSize: query.pageSize,
     totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
   };
+}
+
+/** Live-search suggestions: same matching and visibility rules as /products?q=. */
+export async function searchProducts(q: string, limit = 6): Promise<CatalogProduct[]> {
+  "use cache";
+  cacheLife("minutes");
+  cacheTag(productsTag);
+  const query = parseCatalogQuery({ q });
+  if (!query.q) return [];
+  const { items } = await repo.listActive({ ...query, pageSize: limit });
+  return items.map(toCatalogProduct);
 }
 
 export async function getProductBySlug(slug: string): Promise<CatalogProduct | null> {
