@@ -15,7 +15,13 @@ npm run dev          # start dev server at http://localhost:3000 (also rewrites 
 npm run build        # production build
 npm run start        # serve the production build
 npm run lint         # ESLint (flat config: next core-web-vitals + typescript)
-npx tsc --noEmit     # type check
+npm run typecheck    # tsc --noEmit
+
+npm run db:up        # start local Postgres (docker compose)
+npm run db:generate  # drizzle-kit: generate a migration from lib/db/schema.ts into drizzle/
+npm run db:migrate   # apply migrations (scripts/migrate.ts)
+npm run db:seed      # seed admin + categories + sample products (scripts/seed.ts)
+npm run db:seed:admin  # seed only the admin account (production setup)
 ```
 
 Tests use `vitest` (config: `vitest.config.mts`, tests in `tests/**/*.test.ts`). Data tests run against in-memory PGlite via `createTestDb()` in `lib/db/testing.ts`; run from the repo root.
@@ -37,7 +43,37 @@ TEST_DATABASE_URL=postgres://pasabuy:pasabuy@localhost:5432/pasabuy_test npm tes
 
 ## Architecture
 
-**Current state:** a fresh `create-next-app` scaffold. Only `app/layout.tsx`, `app/page.tsx`, and `app/globals.css` exist so far. Most of the design lives in the docs:
+**Current state:** the storefront (catalog, search, cart, checkout, order tracking, guest order lookup), the admin dashboard (KPIs, products, categories, orders, users), auth, Stripe + COD payments, image storage, and a Gemini-backed shopping assistant are all implemented. Start from the code map below, then read only the files your task touches.
+
+### Code map
+
+| Path | What lives there |
+|---|---|
+| `app/` | Routes only, kept thin: storefront (`page.tsx`, `products/`, `checkout/`, `orders/` incl. `orders/lookup`), `(auth)/` (`admin-login`, `signup`), `admin/` (dashboard, `products`, `categories`, `orders`, `users`) |
+| `app/api/` | Route handlers: `auth/[...all]` (Better Auth), `stripe/webhook`, `products/search`, `assistant` (streaming, rate-limited) |
+| `app/media/[...path]` | Serves locally stored uploads |
+| `features/<domain>/` | Business logic per domain: `products` (storefront `services/catalog-service` + `repositories/`; `admin/` subfolder for admin CRUD), `categories`, `orders`, `users`, `payments`, `assistant`. Usual files: `actions.ts` (server actions) → `service.ts` (rules) → `repository.ts` (Drizzle queries), plus `schemas.ts` (zod) and `types.ts` |
+| `features/orders/services/order-service.ts` | The core transaction: `createOrder`, `cancelOrder`, `updateOrderStatus`, `updatePaymentStatus`, and the Stripe paid/failed/expired handlers. `order-queries.ts` holds reads; `order-reports.ts` feeds the dashboard |
+| `features/payments/` | `getPaymentProvider()` returns the Stripe provider, or `null` when Stripe isn't configured (COD only). `webhook.ts` handles Stripe events |
+| `features/products/cache.ts` | Cache tags (`productsTag`, `productTag(slug)`, `categoriesTag`). Admin writes call `updateTag` with them |
+| `components/` | UI by area (`admin/`, `auth/`, `cart/`, `checkout/`, `home/`, `layout/`, `orders/`, `products/`, `assistant/`) and shared primitives in `components/ui/` |
+| `lib/db/` | `schema.ts` (Drizzle tables: users, sessions, accounts, verifications, categories, products, orders, orderItems, orderStatusHistory), `client.ts`, `testing.ts` (PGlite test DB) |
+| `lib/auth/` | `server.ts` (Better Auth config), `client.ts`, `session.ts` (`requireUser` / `requireRegisteredUser` / `requireAdmin` and the `…Page` variants for pages), `assert-admin.ts` (service-level actor check) |
+| `lib/actions/` | `runAction()` wraps every server action: turns `AppError`/`ValidationError` (from `lib/errors.ts`) into an `ActionResult` and logs unexpected errors server-side. `parseInput()` validates with zod |
+| `lib/domain/` | `constants.ts` (status values and shared enums), `money.ts` (`toCents` / `fromCents` / `formatMoney`: DECIMAL strings in the DB, integer cents in code) |
+| `lib/cart/` | Client cart in localStorage (`useSyncExternalStore`). Its prices are for display only; the server recalculates totals |
+| `lib/storage/` | `getStorage()`: S3-compatible bucket (Supabase) when `S3_BUCKET` is set, otherwise local disk. Vercel requires S3 |
+| `lib/env.ts` | Zod-validated env (`getEnv()`). Add new env vars here and in `.env.example` |
+| `lib/rate-limit.ts` | In-memory rate limiter. Create a separate limiter per endpoint |
+| `proxy.ts` | Optimistic `/admin` redirect when there's no session cookie. It isn't authorization: real checks happen in layouts, actions, and services |
+| `drizzle/` | Generated SQL migrations. Never hand-edit; change `lib/db/schema.ts` and run `db:generate` |
+| `tests/` | Mirrors `features/` and `lib/` by domain. Shared fixtures are in `tests/helpers/`; `tests/stubs/server-only.ts` stubs the `server-only` import |
+
+**Typical request path:** component → server action in `features/x/actions.ts` (wrapped in `runAction`, calls `requireAdmin()` or similar first) → service (enforces the rules; zod validation happens in the service, or in the action for orders) → repository → `lib/db`.
+
+### Docs
+
+The design rationale lives in the docs:
 
 | Doc | Purpose |
 |---|---|

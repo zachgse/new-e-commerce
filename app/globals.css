@@ -26,6 +26,11 @@
   --color-danger: #b91c1c;
   --color-danger-hover: #991b1b;
 
+  /* Accent: complements the brand brown; used for the floating assistant button. */
+  --color-accent: #0f766e;
+  --color-accent-hover: #115e59;
+  --color-accent-active: #134e4a;
+
   --header-h: 4rem;
 
   --animate-fade-in: fade-in 150ms ease-out;
