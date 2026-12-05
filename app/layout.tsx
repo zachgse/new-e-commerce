@@ -59,7 +59,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <Footer />
           <CartDrawer />
           <Toaster />
-          <AssistantWidget />
+          {/* Reads usePathname, so it sits in Suspense like the header. */}
+          <Suspense fallback={null}>
+            <AssistantWidget />
+          </Suspense>
         </CartProvider>
       </body>
     </html>

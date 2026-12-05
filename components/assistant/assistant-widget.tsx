@@ -1,6 +1,7 @@
 "use client";
 
 import { Eraser, MessageCircle, Send, X } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -27,7 +28,14 @@ function errorMessageFor(status: number): string {
   return "Something went wrong. Please try again.";
 }
 
+/** Hidden in the admin area, where the admin assistant occupies the same spot. */
 export function AssistantWidget() {
+  const pathname = usePathname();
+  if (pathname === "/admin" || pathname?.startsWith("/admin/")) return null;
+  return <AssistantWidgetPanel />;
+}
+
+function AssistantWidgetPanel() {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [input, setInput] = useState("");
