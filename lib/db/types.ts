@@ -12,6 +12,9 @@ export type ProposalRow = {
   expected: Record<string, unknown>;
 };
 
+/** Field-level diff of an audit entry (`admin_audit_logs.changes`). */
+export type AuditChanges = Record<string, { from: unknown; to: unknown }>;
+
 /** Per-row outcome (`admin_assistant_actions.results`). */
 export type RowResult = {
   rowId: string;

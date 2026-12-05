@@ -67,6 +67,36 @@ export const ADMIN_ASSISTANT_ACTION_STATUSES = [
 export type AdminAssistantActionStatus =
   (typeof ADMIN_ASSISTANT_ACTION_STATUSES)[number];
 
+/** Admin audit log (D15, AUDIT-01..06). */
+export const ADMIN_AUDIT_ENTITY_TYPES = [
+  "product",
+  "category",
+  "order",
+  "user",
+  "assistant_proposal",
+] as const;
+export type AdminAuditEntityType = (typeof ADMIN_AUDIT_ENTITY_TYPES)[number];
+
+export const ADMIN_AUDIT_ACTIONS = [
+  "product.create",
+  "product.update",
+  "product.status_change",
+  "category.create",
+  "category.update",
+  "category.status_change",
+  "order.status_change",
+  "order.cancel",
+  "order.payment_status_change",
+  "user.role_change",
+  "user.status_change",
+  "assistant_proposal.confirm",
+  "assistant_proposal.cancel",
+] as const;
+export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
+
+export const ADMIN_AUDIT_SOURCES = ["form", "assistant"] as const;
+export type AdminAuditSource = (typeof ADMIN_AUDIT_SOURCES)[number];
+
 /** Allowed order status transitions (decisions.md). */
 export const ORDER_STATUS_TRANSITIONS: Readonly<
   Record<OrderStatus, readonly OrderStatus[]>

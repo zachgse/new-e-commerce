@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Menu, Package, ShoppingBag, Tags, Users } from "lucide-react";
+import { LayoutDashboard, Menu, Package, ScrollText, ShoppingBag, Tags, Users } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { Drawer } from "@/components/ui/drawer";
 
@@ -13,6 +13,7 @@ const ITEMS = [
   { href: "/admin/categories", label: "Categories", icon: Tags, exact: false },
   { href: "/admin/orders", label: "Orders", icon: ShoppingBag, exact: false },
   { href: "/admin/users", label: "Users", icon: Users, exact: false },
+  { href: "/admin/audit-log", label: "Audit log", icon: ScrollText, exact: false },
 ] as const;
 
 /** Shared link list (with active-state logic) used by the sidebar and the drawer. */

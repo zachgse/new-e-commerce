@@ -374,6 +374,7 @@ Where this section differs from sections 3-8, **this section wins**.
 | `orders` | Added `contact_email` (guest lookup), `payment_method` (`cod`\|`stripe`), `stripe_session_id` (nullable, unique), `stock_deducted` (bool), `stock_restored_at` (nullable timestamptz), `idempotency_key` (nullable, unique per `user_id`). | D4, D6, D11, INV-06/07 |
 | `order_status_history` | New: `id, order_id, status, note, changed_by (nullable FK users, SET NULL), created_at`; index on `order_id`. Needed for the order status timeline. | UI.md |
 | `admin_assistant_actions` | New: persisted proposals and audit trail for the admin AI assistant, see 9.7. Migration `0002_far_bedlam`. | D14, AI-08/09/11/13/15 |
+| `admin_audit_logs` | New: append-only log of admin write actions, see 9.8. Migration `0003_many_storm`. | D15, AUDIT-01..06 |
 
 ### 9.2.1 Admin password login
 
@@ -497,3 +498,29 @@ WHERE id = $1 AND admin_id = $2 AND status = 'proposed' AND expires_at > now();
 A second confirm, a different admin, or an expired proposal updates zero rows.
 `expired` is set lazily (or by a sweep) for `proposed` rows past `expires_at`.
 Rows are never deleted; they are the audit log.
+
+### 9.8 `admin_audit_logs`
+
+Append-only record of admin write actions (D15). Append-only is enforced in
+the application (AUDIT-04): the app only inserts, never updates or deletes.
+There are no triggers.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `id` | UUID | Yes | Primary key, `gen_random_uuid()` |
+| `actor_id` | UUID | Yes | FK `users.id` `ON DELETE RESTRICT` |
+| `actor_email` | VARCHAR(255) | Yes | Snapshot of the actor's email |
+| `action` | VARCHAR(40) | Yes | CHECK in `ADMIN_AUDIT_ACTIONS` (`product.create`, `product.update`, `product.status_change`, `category.create`, `category.update`, `category.status_change`, `order.status_change`, `order.cancel`, `order.payment_status_change`, `user.role_change`, `user.status_change`, `assistant_proposal.confirm`, `assistant_proposal.cancel`) |
+| `entity_type` | VARCHAR(30) | Yes | CHECK in `ADMIN_AUDIT_ENTITY_TYPES` (`product`, `category`, `order`, `user`, `assistant_proposal`) |
+| `entity_id` | UUID | Yes | Polymorphic, no FK (the audited row may be archived or removed) |
+| `entity_label` | VARCHAR(255) | Yes | Default `''`; snapshot of a readable name (product name, order number, email) |
+| `changes` | JSONB | No | `AuditChanges` (`lib/db/types.ts`): `{ field: { from, to } }`; CHECK null or a JSON object |
+| `metadata` | JSONB | No | Free-form `Record<string, unknown>`; CHECK null or a JSON object |
+| `source` | VARCHAR(20) | Yes | Default `form`; CHECK in `ADMIN_AUDIT_SOURCES` (`form`, `assistant`) |
+| `proposal_id` | UUID | No | FK `admin_assistant_actions.id` `ON DELETE RESTRICT`; CHECK `(source = 'assistant') = (proposal_id is not null)` |
+| `created_at` | TIMESTAMPTZ | Yes | UTC, default `now()` |
+
+Indexes: `(created_at DESC)` (`admin_audit_logs_created_idx`),
+`(actor_id, created_at DESC)` (`admin_audit_logs_actor_created_idx`),
+`(entity_type, entity_id, created_at DESC)` (`admin_audit_logs_entity_created_idx`),
+`(action, created_at DESC)` (`admin_audit_logs_action_created_idx`).

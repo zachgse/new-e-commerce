@@ -404,6 +404,20 @@ not "advanced analytics" (§8).
 | AI-14 | When a reference matches more than one record, the assistant must ask the admin to choose and must not guess. | Must | 2 |
 | AI-15 | Every proposal, its confirmation and per-row results must be recorded in an audit table. | Must | 2 |
 
+
+### 3.7 Admin Audit Log
+
+Added 2026-12-05 (decision D15).
+
+| ID | Requirement | Priority | Phase |
+|---|---|---|---|
+| AUDIT-01 | Every successful admin write (products, categories, orders, users, assistant proposal confirm/cancel) must create one audit entry. Idempotent no-ops create none. | Must | 1 |
+| AUDIT-02 | The audit entry must be written in the same database transaction as the change it records. If the entry cannot be written, the change must roll back. | Must | 1 |
+| AUDIT-03 | An entry must record the acting admin (id and email snapshot), action, entity type and id, a label snapshot, the changed fields with old and new values, optional note or reason, source (form or assistant, with proposal id), and the time. | Must | 1 |
+| AUDIT-04 | Audit entries are append-only: the application must expose no update or delete path for them. | Must | 1 |
+| AUDIT-05 | Audit entries must never contain passwords, tokens, or customer phone numbers or addresses. Long text values must be truncated. | Must | 1 |
+| AUDIT-06 | Admins must be able to view the audit log at `/admin/audit-log`, newest first, filtered by admin, entity type, action and date range (Asia/Manila days), with pagination. Only active admins can view it. | Must | 1 |
+
 ## 4. Core Workflows
 
 ### 4.1 Administrator creates a product

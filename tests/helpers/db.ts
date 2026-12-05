@@ -113,3 +113,15 @@ export async function dbError(p: PromiseLike<unknown>): Promise<string> {
   }
   throw new Error("expected the statement to be rejected, but it succeeded");
 }
+
+export const FIXTURE_ADMIN_ID = "11111111-1111-4111-8111-111111111111";
+export const FIXTURE_ADMIN_EMAIL = "a@x.com";
+
+/** Insert the users row behind the fixture admin (admin_audit_logs.actor_id is a foreign key). */
+export async function insertFixtureAdmin(db: TestDb) {
+  const [u] = await db
+    .insert(users)
+    .values({ id: FIXTURE_ADMIN_ID, email: FIXTURE_ADMIN_EMAIL, role: "admin" })
+    .returning();
+  return u;
+}

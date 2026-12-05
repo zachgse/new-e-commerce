@@ -7,6 +7,9 @@ import { db as defaultDb, type Database } from "@/lib/db/client";
 import type { CategoryStatus } from "@/lib/domain/constants";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { isUniqueViolation } from "@/features/products/admin/repository";
+import { diffChanges, isEmptyChanges } from "@/features/audit-log/diff";
+import { recordAdminAudit } from "@/features/audit-log/service";
+import type { AuditContext } from "@/features/audit-log/types";
 import * as repo from "./repository";
 import { categoryInputSchema, categoryStatusSchema, MAX_CATEGORY_SLUG, slugify } from "./schemas";
 import type { AdminCategory } from "./types";
@@ -20,7 +23,7 @@ import type { AdminCategory } from "./types";
  * have. Checked under the row lock of the transaction that writes.
  */
 export type ExpectedCategory = { name?: string; status?: CategoryStatus; slug?: string; description?: string };
-export type CategoryDeps = { db?: Database };
+export type CategoryDeps = { db?: Database; audit?: AuditContext };
 export type CategoryWriteDeps = CategoryDeps & { expected?: ExpectedCategory };
 
 function assertExpectedCategory(
@@ -97,6 +100,16 @@ async function rethrowUnique(err: unknown, name: string, id: string | undefined,
   throw err;
 }
 
+/** Audit fields of a category row; `before` null = create. */
+function categoryChanges(before: repo.CategoryRow | null, after: repo.CategoryRow) {
+  return diffChanges({
+    name: [before?.name, after.name],
+    slug: [before?.slug, after.slug],
+    description: [before?.description, after.description],
+    status: [before?.status, after.status],
+  });
+}
+
 function archiveBlockedMessage(name: string, n: number): string {
   const subject = n === 1 ? "1 product still uses" : `${n} products still use`;
   const them = n === 1 ? "that product" : "those products";
@@ -126,10 +139,23 @@ export async function createCategory(
   }
 
   try {
-    const row = await repo.insert(
-      { name: input.name, slug, description: input.description ?? null, status: input.status },
-      db,
-    );
+    // Insert + audit entry in one transaction (AUDIT-02).
+    const row = await db.transaction(async (tx) => {
+      const inserted = await repo.insert(
+        { name: input.name, slug, description: input.description ?? null, status: input.status },
+        tx,
+      );
+      await recordAdminAudit(tx, {
+        actor: { id: actor.id, email: actor.email },
+        action: "category.create",
+        entityType: "category",
+        entityId: inserted.id,
+        entityLabel: inserted.name,
+        changes: categoryChanges(null, inserted),
+        audit: deps.audit,
+      });
+      return inserted;
+    });
     return { category: toAdminCategory({ ...row, productCount: 0 }) };
   } catch (err) {
     return rethrowUnique(err, input.name, undefined, db);
@@ -146,14 +172,12 @@ async function writeCategory(
   id: string,
   values: Partial<repo.CategoryWrite>,
   currentStatus: string,
-  expected?: ExpectedCategory,
+  expected: ExpectedCategory | undefined,
+  record: { actor: AppUser; action: "category.update" | "category.status_change"; audit?: AuditContext },
 ): Promise<repo.CategoryRow> {
   const archiving = values.status === "archived" && currentStatus !== "archived";
-  if (!archiving && !expected) {
-    const row = await repo.updateById(id, values, db);
-    if (!row) throw new NotFoundError(NOT_FOUND);
-    return row;
-  }
+  // Always a transaction, so the write and its audit entry commit together
+  // (AUDIT-02). The row is always locked FOR UPDATE and is the diff's "from".
   return db.transaction(async (tx) => {
     const locked = await repo.lockById(id, "update", tx);
     if (!locked) throw new NotFoundError(NOT_FOUND);
@@ -167,6 +191,19 @@ async function writeCategory(
     }
     const row = await repo.updateById(id, values, tx);
     if (!row) throw new NotFoundError(NOT_FOUND);
+    // An update that changed nothing leaves no entry (AUDIT-01).
+    const changes = categoryChanges(locked, row);
+    if (!isEmptyChanges(changes)) {
+      await recordAdminAudit(tx, {
+        actor: { id: record.actor.id, email: record.actor.email },
+        action: record.action,
+        entityType: "category",
+        entityId: row.id,
+        entityLabel: row.name,
+        changes,
+        audit: record.audit,
+      });
+    }
     return row;
   });
 }
@@ -198,6 +235,7 @@ export async function updateCategory(
       { name: input.name, slug, description: input.description ?? null, status: input.status },
       existing.status,
       deps.expected,
+      { actor, action: "category.update", audit: deps.audit },
     );
   } catch (err) {
     return rethrowUnique(err, input.name, id, db);
@@ -221,7 +259,11 @@ export async function setCategoryStatus(
   const existing = await repo.findById(id, db);
   if (!existing) throw new NotFoundError(NOT_FOUND);
 
-  await writeCategory(db, id, { status: parsed.data }, existing.status, deps.expected);
+  await writeCategory(db, id, { status: parsed.data }, existing.status, deps.expected, {
+    actor,
+    action: "category.status_change",
+    audit: deps.audit,
+  });
   const fresh = await repo.findWithCount(id, db);
   if (!fresh) throw new NotFoundError(NOT_FOUND);
   return { category: toAdminCategory(fresh), previousSlug: existing.slug };

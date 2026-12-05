@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  ADMIN_AUDIT_ACTIONS,
+  ADMIN_AUDIT_ENTITY_TYPES,
+  ADMIN_AUDIT_SOURCES,
   CUSTOMER_CANCELLABLE_STATUSES,
   ORDER_STATUSES,
   ORDER_STATUS_TRANSITIONS,
@@ -55,5 +58,23 @@ describe("order status transitions (ORD-07, decisions.md)", () => {
 
   it("customers may cancel only pending orders", () => {
     expect([...CUSTOMER_CANCELLABLE_STATUSES]).toEqual(["pending"]);
+  });
+});
+
+describe("admin audit constants (D15)", () => {
+  it("lists the contract values", () => {
+    expect([...ADMIN_AUDIT_ENTITY_TYPES]).toEqual([
+      "product", "category", "order", "user", "assistant_proposal",
+    ]);
+    expect([...ADMIN_AUDIT_SOURCES]).toEqual(["form", "assistant"]);
+    expect(ADMIN_AUDIT_ACTIONS).toHaveLength(13);
+    expect(new Set(ADMIN_AUDIT_ACTIONS).size).toBe(13);
+  });
+
+  it("every action prefix is a known entity type and fits varchar(40)", () => {
+    for (const a of ADMIN_AUDIT_ACTIONS) {
+      expect(ADMIN_AUDIT_ENTITY_TYPES as readonly string[]).toContain(a.split(".")[0]);
+      expect(a.length).toBeLessThanOrEqual(40);
+    }
   });
 });

@@ -15,6 +15,9 @@ import {
 import { toCents } from "@/lib/domain/money";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
 import { assertAdminActor } from "@/lib/auth/assert-admin";
+import { diffChanges } from "@/features/audit-log/diff";
+import { recordAdminAudit } from "@/features/audit-log/service";
+import type { AuditContext } from "@/features/audit-log/types";
 import type { AdminUserQuery } from "./query";
 import * as repo from "./repository";
 import type { AdminUserDetail, AdminUserPage, AdminUserSummary } from "./types";
@@ -22,7 +25,7 @@ import type { AdminUserDetail, AdminUserPage, AdminUserSummary } from "./types";
 // User administration (USER-01..07). Every entry point takes the acting user
 // (from requireAdmin()) and re-asserts it. Sensitive auth data is never read.
 
-export type UserDeps = { db?: Database };
+export type UserDeps = { db?: Database; audit?: AuditContext };
 
 export const roleSchema = z.object({ role: z.enum(USER_ROLES, { error: "Choose a valid role." }) });
 export const statusSchema = z.object({
@@ -106,6 +109,7 @@ async function applyChange(
   userId: string,
   change: Change,
   db: Database,
+  audit?: AuditContext,
 ): Promise<{ changed: boolean }> {
   if (!UUID_RE.test(userId)) throw new NotFoundError("That user no longer exists.");
   if (actor.id === userId) {
@@ -144,6 +148,20 @@ async function applyChange(
       ...(change.status ? { status: change.status } : {}),
     });
     if (newStatus === "inactive") await repo.deleteSessionsForUser(tx, userId);
+    // Same transaction as the change (AUDIT-02). The label is the target's email,
+    // which admins already see on the users pages.
+    await recordAdminAudit(tx, {
+      actor: { id: actor.id, email: actor.email },
+      action: change.role ? "user.role_change" : "user.status_change",
+      entityType: "user",
+      entityId: userId,
+      entityLabel: target.email,
+      changes: change.role
+        ? diffChanges({ role: [target.role, newRole] })
+        : diffChanges({ status: [target.status, newStatus] }),
+      metadata: change.status && newStatus === "inactive" ? { sessionsRevoked: true } : null,
+      audit,
+    });
     return { changed: true };
   });
 }
@@ -156,7 +174,7 @@ export async function changeUserRole(
 ): Promise<{ changed: boolean }> {
   assertAdminActor(admin);
   const { role: parsed } = parseInput(roleSchema, { role });
-  return applyChange(admin, userId, { role: parsed }, deps.db ?? defaultDb);
+  return applyChange(admin, userId, { role: parsed }, deps.db ?? defaultDb, deps.audit);
 }
 
 export async function changeUserStatus(
@@ -167,5 +185,5 @@ export async function changeUserStatus(
 ): Promise<{ changed: boolean }> {
   assertAdminActor(admin);
   const { status: parsed } = parseInput(statusSchema, { status });
-  return applyChange(admin, userId, { status: parsed }, deps.db ?? defaultDb);
+  return applyChange(admin, userId, { status: parsed }, deps.db ?? defaultDb, deps.audit);
 }

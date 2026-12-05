@@ -381,9 +381,16 @@ describe("per-row independence (AI-13)", () => {
     const o1 = await bareOrder(db);
     const id = await propose("propose_set_order_status", { orders: [o1.orderNumber], status: "processing" });
     const real = asDb(db);
+    // The first transaction is the claim (+ its audit entry); only row-level ones explode.
+    let txCalls = 0;
     const exploding = new Proxy(real, {
       get(target, prop) {
-        if (prop === "transaction") return () => Promise.reject(new Error("secret internal boom"));
+        if (prop === "transaction") {
+          return (...args: unknown[]) =>
+            ++txCalls === 1
+              ? (target.transaction as (...a: unknown[]) => Promise<unknown>).apply(target, args)
+              : Promise.reject(new Error("secret internal boom"));
+        }
         const v = Reflect.get(target, prop, target);
         return typeof v === "function" ? v.bind(target) : v;
       },

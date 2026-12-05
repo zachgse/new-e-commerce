@@ -11,7 +11,7 @@ import {
   updateCategory,
 } from "@/features/categories/service";
 import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/lib/errors";
-import { insertCategory, insertProduct, truncateAll, type TestDb } from "../helpers/db";
+import { insertCategory, insertFixtureAdmin, insertProduct, truncateAll, type TestDb } from "../helpers/db";
 import { asDb, rejection } from "../helpers/orders";
 
 let db: TestDb;
@@ -24,6 +24,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await truncateAll(db);
+  await insertFixtureAdmin(db);
 });
 
 const admin = {

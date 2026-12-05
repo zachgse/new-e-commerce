@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "@/lib/db/testing";
-import { adminAssistantActions, categories, orderItems, orders, products, users } from "@/lib/db/schema";
+import { adminAssistantActions, adminAuditLogs, categories, orderItems, orders, products, users } from "@/lib/db/schema";
 import {
   dbError,
   insertCategory,
@@ -495,5 +495,78 @@ describe("admin_assistant_actions constraints (AI-08, AI-09, AI-13, AI-15)", () 
   it("rejects deleting a user referenced by an action", async () => {
     const [a] = await make();
     expect(await dbError(db.delete(users).where(eq(users.id, a.adminId)))).toMatch(FK);
+  });
+});
+
+describe("admin_audit_logs constraints (AUDIT-01..06)", () => {
+  const make = async (over: Record<string, unknown> = {}) => {
+    const u = await insertUser(db, { role: "admin" });
+    return db
+      .insert(adminAuditLogs)
+      .values({
+        actorId: u.id,
+        actorEmail: u.email,
+        action: "product.update",
+        entityType: "product",
+        entityId: ZERO,
+        ...over,
+      } as typeof adminAuditLogs.$inferInsert)
+      .returning();
+  };
+  const makeProposal = async () => {
+    const u = await insertUser(db, { role: "admin" });
+    const [a] = await db
+      .insert(adminAssistantActions)
+      .values({
+        adminId: u.id,
+        kind: "create_product",
+        requestText: "x",
+        summary: "s",
+        rows: [{ rowId: "r1", entity: "product", entityId: null, label: "x", changes: {}, expected: {} }],
+        expiresAt: new Date(Date.now() + 600_000),
+      })
+      .returning();
+    return a;
+  };
+
+  it("accepts a valid entry with defaults", async () => {
+    const [l] = await make({ changes: { name: { from: "a", to: "b" } }, metadata: { k: 1 } });
+    expect(l.source).toBe("form");
+    expect(l.entityLabel).toBe("");
+    expect(l.proposalId).toBeNull();
+    expect(l.createdAt).toBeInstanceOf(Date);
+    const [n] = await make();
+    expect(n.changes).toBeNull();
+    expect(n.metadata).toBeNull();
+  });
+
+  it("rejects an invalid action, entity type or source", async () => {
+    expect(await dbError(make({ action: "product.delete" }))).toMatch(/admin_audit_logs_action_check/);
+    expect(await dbError(make({ entityType: "payment" }))).toMatch(/admin_audit_logs_entity_type_check/);
+    expect(await dbError(make({ source: "api" }))).toMatch(/admin_audit_logs_source_check/);
+  });
+
+  it("requires proposal_id exactly when source is assistant", async () => {
+    expect(await dbError(make({ source: "assistant" }))).toMatch(/admin_audit_logs_proposal_check/);
+    const p = await makeProposal();
+    expect(await dbError(make({ source: "form", proposalId: p.id }))).toMatch(
+      /admin_audit_logs_proposal_check/,
+    );
+    const [l] = await make({ source: "assistant", proposalId: p.id });
+    expect(l.proposalId).toBe(p.id);
+  });
+
+  it("rejects changes or metadata that are not JSON objects", async () => {
+    expect(await dbError(make({ changes: [1] }))).toMatch(/admin_audit_logs_changes_check/);
+    expect(await dbError(make({ changes: "x" }))).toMatch(/admin_audit_logs_changes_check/);
+    expect(await dbError(make({ metadata: [] }))).toMatch(/admin_audit_logs_metadata_check/);
+    expect(await dbError(make({ metadata: 5 }))).toMatch(/admin_audit_logs_metadata_check/);
+  });
+
+  it("rejects deleting the actor or the referenced proposal", async () => {
+    const p = await makeProposal();
+    const [l] = await make({ source: "assistant", proposalId: p.id });
+    expect(await dbError(db.delete(users).where(eq(users.id, l.actorId)))).toMatch(FK);
+    expect(await dbError(db.delete(adminAssistantActions).where(eq(adminAssistantActions.id, p.id)))).toMatch(FK);
   });
 });

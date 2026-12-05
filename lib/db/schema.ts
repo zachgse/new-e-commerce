@@ -22,10 +22,13 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
-import type { ProposalRow, RowResult } from "./types";
+import type { AuditChanges, ProposalRow, RowResult } from "./types";
 import {
   ADMIN_ASSISTANT_ACTION_KINDS,
   ADMIN_ASSISTANT_ACTION_STATUSES,
+  ADMIN_AUDIT_ACTIONS,
+  ADMIN_AUDIT_ENTITY_TYPES,
+  ADMIN_AUDIT_SOURCES,
   CATEGORY_STATUSES,
   ORDER_STATUSES,
   PAYMENT_METHODS,
@@ -377,7 +380,63 @@ export const adminAssistantActions = pgTable(
   ],
 );
 
+// ------------------------------------------------------ admin_audit_logs
+// Append-only log of admin write actions (D15, AUDIT-01..06). Append-only is
+// enforced in the app (AUDIT-04), not by triggers. entity_id is polymorphic
+// (no FK); actor_email and entity_label are snapshots.
+export const adminAuditLogs = pgTable(
+  "admin_audit_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    actorEmail: varchar("actor_email", { length: 255 }).notNull(),
+    action: varchar("action", { length: 40 }).notNull(),
+    entityType: varchar("entity_type", { length: 30 }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    entityLabel: varchar("entity_label", { length: 255 }).notNull().default(""),
+    changes: jsonb("changes").$type<AuditChanges>(),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>(),
+    source: varchar("source", { length: 20 }).notNull().default("form"),
+    proposalId: uuid("proposal_id").references(() => adminAssistantActions.id, {
+      onDelete: "restrict",
+    }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("admin_audit_logs_created_idx").on(t.createdAt.desc()),
+    index("admin_audit_logs_actor_created_idx").on(t.actorId, t.createdAt.desc()),
+    index("admin_audit_logs_entity_created_idx").on(
+      t.entityType,
+      t.entityId,
+      t.createdAt.desc(),
+    ),
+    index("admin_audit_logs_action_created_idx").on(t.action, t.createdAt.desc()),
+    check("admin_audit_logs_action_check", inList(t.action, ADMIN_AUDIT_ACTIONS)),
+    check(
+      "admin_audit_logs_entity_type_check",
+      inList(t.entityType, ADMIN_AUDIT_ENTITY_TYPES),
+    ),
+    check("admin_audit_logs_source_check", inList(t.source, ADMIN_AUDIT_SOURCES)),
+    check(
+      "admin_audit_logs_changes_check",
+      sql`${t.changes} is null or jsonb_typeof(${t.changes}) = 'object'`,
+    ),
+    check(
+      "admin_audit_logs_metadata_check",
+      sql`${t.metadata} is null or jsonb_typeof(${t.metadata}) = 'object'`,
+    ),
+    check(
+      "admin_audit_logs_proposal_check",
+      sql`(${t.source} = 'assistant') = (${t.proposalId} is not null)`,
+    ),
+  ],
+);
+
 // ---------------------------------------------------------------- types
+export type AdminAuditLog = typeof adminAuditLogs.$inferSelect;
+export type NewAdminAuditLog = typeof adminAuditLogs.$inferInsert;
 export type AdminAssistantAction = typeof adminAssistantActions.$inferSelect;
 export type NewAdminAssistantAction = typeof adminAssistantActions.$inferInsert;
 export type User= typeof users.$inferSelect;

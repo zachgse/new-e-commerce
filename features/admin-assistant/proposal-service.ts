@@ -25,6 +25,8 @@ import {
   type ExpectedOrderState,
 } from "@/features/orders/services/order-service";
 import type { CancelOrderResult } from "@/features/orders/types";
+import { recordAdminAudit } from "@/features/audit-log/service";
+import type { AuditContext } from "@/features/audit-log/types";
 import { createProduct, getAdminProduct, setProductStatus, updateProduct } from "@/features/products/admin/service";
 import type { ConfirmProposalInput, ConfirmProposalResult, ConfirmRowResult, CancelProposalResult } from "./protocol";
 import { describeError } from "./proposal-tools";
@@ -105,13 +107,14 @@ function expectedOrder(row: ProposalRow): ExpectedOrderState {
 
 // ------------------------------------------------------------------- runners
 
-type Ctx = { db: Database; admin: AppUser; hooks: ConfirmHooks };
+/** `audit` marks every service write of this proposal as source "assistant" (D15). */
+type Ctx = { db: Database; admin: AppUser; hooks: ConfirmHooks; audit: AuditContext };
 type Runner = (ctx: Ctx, row: ProposalRow) => Promise<RowOutcome>;
 
 const applied = (message?: string, id?: string): RowOutcome => ({ outcome: "applied", message, entityId: id });
 const skipped = (message: string): RowOutcome => ({ outcome: "skipped", message });
 
-const runCreateCategory: Runner = async ({ db, admin, hooks }, row) => {
+const runCreateCategory: Runner = async ({ db, admin, hooks, audit }, row) => {
   const slug = optStr(to(row, "slug"));
   const { category } = await createCategory(
     admin,
@@ -122,13 +125,13 @@ const runCreateCategory: Runner = async ({ db, admin, hooks }, row) => {
       description: optStr(to(row, "description")),
       status: "active",
     },
-    { db },
+    { db, audit },
   );
   await hooks.categoriesChanged();
   return applied(`Created category "${category.name}".`, category.id);
 };
 
-const runUpdateCategory: Runner = async ({ db, admin, hooks }, row) => {
+const runUpdateCategory: Runner = async ({ db, admin, hooks, audit }, row) => {
   const id = entityId(row);
   const cur = await getAdminCategory(admin, id, { db });
   if (!cur) throw new NotFoundError("That category no longer exists.");
@@ -155,16 +158,17 @@ const runUpdateCategory: Runner = async ({ db, admin, hooks }, row) => {
       description: optStr(to(row, "description")) ?? cur.description ?? "",
       status,
     },
-    { db, expected },
+    { db, expected, audit },
   );
   await hooks.categoriesChanged();
   return applied("Category updated.");
 };
 
-const runSetCategoryStatus: Runner = async ({ db, admin, hooks }, row) => {
+const runSetCategoryStatus: Runner = async ({ db, admin, hooks, audit }, row) => {
   const id = entityId(row);
   await setCategoryStatus(admin, id, to(row, "status"), {
     db,
+    audit,
     expected: {
       name: expectedStr(row, "name"),
       status: expectedStr(row, "status") as CategoryStatus | undefined,
@@ -174,7 +178,7 @@ const runSetCategoryStatus: Runner = async ({ db, admin, hooks }, row) => {
   return applied(`Category is now ${String(to(row, "status"))}.`);
 };
 
-const runCreateProduct: Runner = async ({ db, admin, hooks }, row) => {
+const runCreateProduct: Runner = async ({ db, admin, hooks, audit }, row) => {
   const slug = optStr(to(row, "slug"));
   const { product } = await createProduct(
     admin,
@@ -188,13 +192,13 @@ const runCreateProduct: Runner = async ({ db, admin, hooks }, row) => {
       status: "inactive", // AI-12: created products are never live
     },
     null,
-    { db },
+    { db, audit },
   );
   await hooks.productsChanged([product.slug]);
   return applied(`Created inactive product "${product.name}" (id ${product.id}). Add an image and activate it.`, product.id);
 };
 
-const runUpdateProduct: Runner = async ({ db, admin, hooks }, row) => {
+const runUpdateProduct: Runner = async ({ db, admin, hooks, audit }, row) => {
   const id = entityId(row);
   const cur = await getAdminProduct(admin, id, { db });
   if (!cur) throw new NotFoundError("That product no longer exists.");
@@ -231,6 +235,7 @@ const runUpdateProduct: Runner = async ({ db, admin, hooks }, row) => {
       // expects its proposed "from", an unchanged one the value just read.
       {
         db,
+        audit,
         expected: {
           status: expStatus,
           amount: expAmount ?? cur.amount,
@@ -254,29 +259,31 @@ const runUpdateProduct: Runner = async ({ db, admin, hooks }, row) => {
   }
 };
 
-const runSetProductStatus: Runner = async ({ db, admin, hooks }, row) => {
+const runSetProductStatus: Runner = async ({ db, admin, hooks, audit }, row) => {
   const id = entityId(row);
   const { product, previousSlug } = await setProductStatus(admin, id, to(row, "status") as ProductStatus, {
     db,
+    audit,
     expected: { status: expectedStr(row, "status") as ProductStatus | undefined },
   });
   await hooks.productsChanged([previousSlug, product.slug]);
   return applied(`Product is now ${product.status}.`);
 };
 
-const runSetOrderStatus: Runner = async ({ db, admin, hooks }, row) => {
+const runSetOrderStatus: Runner = async ({ db, admin, hooks, audit }, row) => {
   const id = entityId(row);
   const status = str(to(row, "status"), "the status") as OrderStatus;
-  const result = await updateOrderStatus(db, admin, id, status, undefined, { expected: expectedOrder(row) });
+  const result = await updateOrderStatus(db, admin, id, status, undefined, { expected: expectedOrder(row), audit });
   await hooks.orderChanged(id);
   return applied(result.changed ? `Order is now ${result.status}.` : `Order was already ${result.status}.`);
 };
 
-const runCancelOrder: Runner = async ({ db, admin, hooks }, row) => {
+const runCancelOrder: Runner = async ({ db, admin, hooks, audit }, row) => {
   const id = entityId(row);
   const result = await cancelOrder(db, admin, id, {
     reason: optStr(to(row, "reason")),
     expected: expectedOrder(row),
+    audit,
   });
   await hooks.orderCancelled(id, result);
   return applied(
@@ -284,7 +291,7 @@ const runCancelOrder: Runner = async ({ db, admin, hooks }, row) => {
   );
 };
 
-const runSetCodPayment: Runner = async ({ db, admin, hooks }, row) => {
+const runSetCodPayment: Runner = async ({ db, admin, hooks, audit }, row) => {
   const id = entityId(row);
   // The payment method never changes, so re-checking it here is race-free (AI-12).
   const order = await findOrderRefById(db, id);
@@ -294,6 +301,7 @@ const runSetCodPayment: Runner = async ({ db, admin, hooks }, row) => {
   }
   const result = await updatePaymentStatus(db, admin, id, str(to(row, "paymentStatus"), "the payment status") as PaymentStatus, {
     expected: expectedOrder(row),
+    audit,
   });
   await hooks.orderChanged(id);
   return applied(`Payment is now ${result.paymentStatus}.`);
@@ -356,7 +364,27 @@ export async function confirmProposal(
     if (!known.has(rid)) throw new ValidationError("Some selected rows don't belong to this proposal.");
   }
 
-  const claimed = await claimProposal(db, input.id, admin.id);
+  // The claim and its audit entry commit together (AUDIT-02); if the entry
+  // cannot be written the claim rolls back and nothing runs. The entry is written
+  // at claim time, not at completion: the claim is the irreversible step, and
+  // completion recording is best-effort (see below), so it could be lost.
+  // Per-row outcomes are in the row-level entries and in the proposal's results.
+  const audit: AuditContext = { source: "assistant", proposalId: input.id };
+  const claimed = await db.transaction(async (tx) => {
+    const row = await claimProposal(tx, input.id, admin.id);
+    if (!row) return null;
+    await recordAdminAudit(tx, {
+      actor: { id: admin.id, email: admin.email },
+      action: "assistant_proposal.confirm",
+      entityType: "assistant_proposal",
+      entityId: row.id,
+      entityLabel: row.summary,
+      changes: { status: { from: "proposed", to: "executing" } },
+      metadata: { kind: row.kind, rowCount: row.rows.length, excludedCount: excluded.size },
+      audit,
+    });
+    return row;
+  });
   if (!claimed) {
     const fresh = await findOwnedProposal(db, input.id, admin.id);
     if (fresh?.status === "proposed") {
@@ -368,7 +396,7 @@ export async function confirmProposal(
     throw new ConflictError("This proposal was already confirmed.");
   }
 
-  const ctx: Ctx = { db, admin, hooks: guarded(hooks) };
+  const ctx: Ctx = { db, admin, hooks: guarded(hooks), audit };
   const results: ConfirmRowResult[] = [];
   for (const row of claimed.rows) {
     if (excluded.has(row.rowId)) {
@@ -401,7 +429,23 @@ export async function cancelProposal(
 ): Promise<CancelProposalResult> {
   assertAdminActor(admin);
   if (!UUID_RE.test(id)) throw new NotFoundError(NOT_FOUND);
-  if (await cancelProposalRow(db, id, admin.id)) return { id, status: "cancelled" };
+  // The UPDATE and its audit entry commit together; no entry when it did not transition.
+  const cancelled = await db.transaction(async (tx) => {
+    if (!(await cancelProposalRow(tx, id, admin.id))) return false;
+    const row = await findOwnedProposal(tx, id, admin.id);
+    await recordAdminAudit(tx, {
+      actor: { id: admin.id, email: admin.email },
+      action: "assistant_proposal.cancel",
+      entityType: "assistant_proposal",
+      entityId: id,
+      entityLabel: row?.summary ?? "",
+      changes: { status: { from: "proposed", to: "cancelled" } },
+      metadata: row ? { kind: row.kind } : null,
+      audit: { source: "assistant", proposalId: id },
+    });
+    return true;
+  });
+  if (cancelled) return { id, status: "cancelled" };
   const fresh = await findOwnedProposal(db, id, admin.id);
   if (!fresh) throw new NotFoundError(NOT_FOUND);
   if (fresh.status === "cancelled") return { id, status: "cancelled" }; // idempotent

@@ -18,6 +18,7 @@ import {
   orderStatusHistory,
   orders,
   products,
+  users,
   type NewOrder,
   type NewOrderItem,
   type Order,
@@ -372,4 +373,10 @@ export async function getOrderStatsRow(db: DbOrTx): Promise<{
     today: agg?.today ?? 0,
     week: agg?.week ?? 0,
   };
+}
+
+/** Email of a user (audit actor snapshot when the actor object carries none). */
+export async function getUserEmail(db: DbOrTx, userId: string): Promise<string | undefined> {
+  const [row] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  return row?.email;
 }

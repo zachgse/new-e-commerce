@@ -105,6 +105,7 @@ export async function lockAdminsAndTarget(tx: Database, targetId: string) {
   return tx
     .select({
       id: users.id,
+      email: users.email,
       role: users.role,
       status: users.status,
       isAnonymous: users.isAnonymous,

@@ -15,7 +15,7 @@ import {
 import type { AdminProductQuery } from "@/features/products/admin/query";
 import type { StorageAdapter, StorageFile } from "@/lib/storage/types";
 import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/lib/errors";
-import { insertCategory, insertProduct, truncateAll, type TestDb } from "../helpers/db";
+import { insertCategory, insertFixtureAdmin, insertProduct, truncateAll, type TestDb } from "../helpers/db";
 import { asDb, rejection } from "../helpers/orders";
 
 let db: TestDb;
@@ -29,6 +29,7 @@ afterAll(async () => {
 let catId: string;
 beforeEach(async () => {
   await truncateAll(db);
+  await insertFixtureAdmin(db);
   catId = (await insertCategory(db, { name: "Kitchen", slug: "kitchen" })).id;
 });
 

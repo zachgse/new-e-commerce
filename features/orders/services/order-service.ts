@@ -16,6 +16,10 @@ import {
   ValidationError,
   type FieldErrors,
 } from "@/lib/errors";
+import { diffChanges } from "@/features/audit-log/diff";
+import { recordAdminAudit } from "@/features/audit-log/service";
+import type { AuditContext } from "@/features/audit-log/types";
+import type { AdminAuditAction } from "@/lib/domain/constants";
 import { canTransitionPayment } from "../payment-transitions";
 import {
   ITEM_ERROR_PREFIX,
@@ -26,6 +30,7 @@ import type { CancelOrderResult, OrderActor, PlaceOrderResult } from "../types";
 import {
   claimStockRestore,
   decrementStock,
+  getUserEmail,
   findOrderByIdempotencyKey,
   getItemsForOrder,
   incrementStock,
@@ -198,9 +203,43 @@ function assertExpected(order: Order, expected: ExpectedOrderState | undefined):
   }
 }
 
+/**
+ * Audit entry for an admin order write (D15). Called inside the write's
+ * transaction (AUDIT-02). Customer and system actors (customer cancel, Stripe
+ * webhooks, session-expiry cancel) are never logged. The admin email comes from
+ * the actor object (AppUser has it) or, failing that, is read in the same tx.
+ */
+async function auditAdminOrder(
+  tx: Database,
+  actor: OrderActor,
+  order: Order,
+  entry: {
+    action: AdminAuditAction;
+    changes: Record<string, readonly [unknown, unknown]>;
+    metadata?: Record<string, unknown> | null;
+    audit?: AuditContext;
+  },
+): Promise<void> {
+  if (actor.role !== "admin" || actor.id === null) return;
+  const given = (actor as { email?: unknown }).email;
+  const email = typeof given === "string" && given ? given : await getUserEmail(tx, actor.id);
+  if (!email) throw new Error("Cannot record audit entry: acting admin not found.");
+  await recordAdminAudit(tx, {
+    actor: { id: actor.id, email },
+    action: entry.action,
+    entityType: "order",
+    entityId: order.id,
+    entityLabel: order.orderNumber,
+    changes: diffChanges(entry.changes),
+    metadata: entry.metadata,
+    audit: entry.audit,
+  });
+}
+
 type CancelOptions = {
   reason?: string;
   expected?: ExpectedOrderState;
+  audit?: AuditContext;
   /** Webhook expiry: only cancel a still-unpaid pending order. */
   onlyIfUnpaidPending?: boolean;
 };
@@ -263,6 +302,13 @@ async function cancelInternal(
       note: notes.join(" "),
       changedBy: actor.id,
     });
+    const reason = options.reason?.trim();
+    await auditAdminOrder(tx, actor, order, {
+      action: "order.cancel",
+      changes: { status: [order.status, "cancelled"] },
+      metadata: { ...(reason ? { reason } : {}), stockRestored },
+      audit: options.audit,
+    });
     return { orderId, status: "cancelled" as const, changed: true, stockRestored };
   });
 }
@@ -277,9 +323,13 @@ export async function cancelOrder(
   db: Database,
   actor: OrderActor,
   orderId: string,
-  options: { reason?: string; expected?: ExpectedOrderState } = {},
+  options: { reason?: string; expected?: ExpectedOrderState; audit?: AuditContext } = {},
 ): Promise<CancelOrderResult> {
-  const r = await cancelInternal(db, actor, orderId, { reason: options.reason, expected: options.expected });
+  const r = await cancelInternal(db, actor, orderId, {
+    reason: options.reason,
+    expected: options.expected,
+    audit: options.audit,
+  });
   if (!r) throw new ConflictError(); // unreachable without onlyIfUnpaidPending
   return r;
 }
@@ -292,11 +342,15 @@ export async function updateOrderStatus(
   orderId: string,
   to: OrderStatus,
   note?: string,
-  options: { expected?: ExpectedOrderState } = {},
+  options: { expected?: ExpectedOrderState; audit?: AuditContext } = {},
 ): Promise<{ orderId: string; status: OrderStatus; changed: boolean; stockRestored: boolean }> {
   assertAdminActor(actor);
   if (to === "cancelled") {
-    const r = await cancelInternal(db, actor, orderId, { reason: note, expected: options.expected });
+    const r = await cancelInternal(db, actor, orderId, {
+      reason: note,
+      expected: options.expected,
+      audit: options.audit,
+    });
     if (!r) throw new ConflictError();
     return { orderId, status: "cancelled", changed: r.changed, stockRestored: r.stockRestored };
   }
@@ -317,6 +371,13 @@ export async function updateOrderStatus(
       note: note?.trim() || null,
       changedBy: actor.id,
     });
+    const trimmed = note?.trim();
+    await auditAdminOrder(tx, actor, order, {
+      action: "order.status_change",
+      changes: { status: [from, to] },
+      metadata: trimmed ? { note: trimmed } : null,
+      audit: options.audit,
+    });
     return { orderId, status: to, changed: true, stockRestored: false };
   });
 }
@@ -326,7 +387,7 @@ export async function updatePaymentStatus(
   actor: OrderActor,
   orderId: string,
   to: PaymentStatus,
-  options: { expected?: ExpectedOrderState } = {},
+  options: { expected?: ExpectedOrderState; audit?: AuditContext } = {},
 ): Promise<{ orderId: string; paymentStatus: PaymentStatus; changed: boolean }> {
   assertAdminActor(actor);
   return db.transaction(async (tx) => {
@@ -344,6 +405,11 @@ export async function updatePaymentStatus(
       status: order.status as OrderStatus,
       note: `Payment status changed: ${from} -> ${to}.`,
       changedBy: actor.id,
+    });
+    await auditAdminOrder(tx, actor, order, {
+      action: "order.payment_status_change",
+      changes: { paymentStatus: [from, to] },
+      audit: options.audit,
     });
     return { orderId, paymentStatus: to, changed: true };
   });

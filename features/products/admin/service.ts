@@ -9,6 +9,9 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { getStorage, validateImageUpload, type StorageAdapter } from "@/lib/storage";
 import { assertAdminActor } from "@/lib/auth/assert-admin";
 import * as categoryRepo from "@/features/categories/repository";
+import { diffChanges, isEmptyChanges } from "@/features/audit-log/diff";
+import { recordAdminAudit } from "@/features/audit-log/service";
+import type { AuditContext } from "@/features/audit-log/types";
 import type { CategoryOption } from "@/features/categories/types";
 import type { AdminProductQuery } from "./query";
 import * as repo from "./repository";
@@ -19,7 +22,7 @@ import type { AdminProduct, AdminProductPage } from "./types";
 // acting user (resolved by the caller via requireAdmin()) and re-asserts it.
 // No function here reads a cache; admin data is always request-time.
 
-export type ProductDeps = { db?: Database; storage?: StorageAdapter };
+export type ProductDeps = { db?: Database; storage?: StorageAdapter; audit?: AuditContext };
 
 /**
  * Stale-state guard (admin assistant, AI-11): values the product must still
@@ -131,7 +134,7 @@ async function assertAssignableCategory(
   categoryId: string,
   currentCategoryId?: string,
   productStatus?: string,
-) {
+): Promise<categoryRepo.CategoryRow> {
   const category = await categoryRepo.lockById(categoryId, "share", tx);
   if (!category) throw new ValidationError(undefined, { categoryId: "Choose a valid category." });
   if (category.status !== "active" && category.id !== currentCategoryId) {
@@ -145,6 +148,28 @@ async function assertAssignableCategory(
       status: "This product's category is archived. Archive the product, or move it to an active category.",
     });
   }
+  return category;
+}
+
+/**
+ * Audit fields of a product (AUDIT-03). Money stays the DB string; the category
+ * is recorded by name. `before` null = create (every `from` is null).
+ */
+function productChanges(
+  before: repo.ProductRecord | null,
+  after: repo.ProductRecord,
+  category: { from: string | null; to: string },
+  opts: { skipStock?: boolean } = {},
+) {
+  return diffChanges({
+    name: [before?.name, after.name],
+    slug: [before?.slug, after.slug],
+    description: [before?.description, after.description],
+    category: [category.from, category.to],
+    amount: [before?.amount, after.amount],
+    ...(opts.skipStock ? {} : { stock: [before?.stock, after.stock] }),
+    status: [before?.status, after.status],
+  });
 }
 
 async function freeSlug(base: string, db: Database): Promise<string> {
@@ -195,8 +220,8 @@ export async function createProduct(
   const saved = file ? await storage.save(file) : null;
   try {
     const created = await db.transaction(async (tx) => {
-      await assertAssignableCategory(tx, input.categoryId);
-      return repo.insert(
+      const category = await assertAssignableCategory(tx, input.categoryId);
+      const inserted = await repo.insert(
         {
           slug,
           name: input.name,
@@ -209,6 +234,18 @@ export async function createProduct(
         },
         tx,
       );
+      // Same transaction as the insert (AUDIT-02).
+      await recordAdminAudit(tx, {
+        actor: { id: actor.id, email: actor.email },
+        action: "product.create",
+        entityType: "product",
+        entityId: inserted.id,
+        entityLabel: inserted.name,
+        changes: productChanges(null, inserted, { from: null, to: category.name }),
+        metadata: saved ? { imageUploaded: true } : null,
+        audit: deps.audit,
+      });
+      return inserted;
     });
     const row = await repo.findDetailedById(created.id, db);
     return { product: toAdminProduct(row!) };
@@ -267,15 +304,41 @@ export async function updateProduct(
       ...(saved ? { image: saved.url } : {}),
     };
     row = await db.transaction(async (tx) => {
-      if (expected) {
-        const locked = await repo.lockById(id, tx);
-        if (!locked) throw new NotFoundError("That product no longer exists.");
-        assertExpectedProduct(locked, expected);
+      // Lock order: product row, then the category share lock. The locked row is
+      // the audit diff's "from".
+      const before = await repo.lockById(id, tx);
+      if (!before) throw new NotFoundError("That product no longer exists.");
+      if (expected) assertExpectedProduct(before, expected);
+      const category = await assertAssignableCategory(tx, input.categoryId, existing.categoryId, input.status);
+      const updated = checkStock
+        ? await repo.updateByIdIfStock(id, values, expectedStock, tx)
+        : await repo.updateById(id, values, tx);
+      if (updated) {
+        const fromCategory =
+          before.categoryId === category.id
+            ? category.name
+            : ((await categoryRepo.findById(before.categoryId, tx))?.name ?? null);
+        const changes = productChanges(
+          before,
+          updated,
+          { from: fromCategory, to: category.name },
+          { skipStock: stockUntouched },
+        );
+        // No entry for an update that changed nothing (AUDIT-01).
+        if (!isEmptyChanges(changes) || saved) {
+          await recordAdminAudit(tx, {
+            actor: { id: actor.id, email: actor.email },
+            action: "product.update",
+            entityType: "product",
+            entityId: updated.id,
+            entityLabel: updated.name,
+            changes,
+            metadata: saved ? { imageReplaced: true } : null,
+            audit: deps.audit,
+          });
+        }
       }
-      await assertAssignableCategory(tx, input.categoryId, existing.categoryId, input.status);
-      return checkStock
-        ? repo.updateByIdIfStock(id, values, expectedStock, tx)
-        : repo.updateById(id, values, tx);
+      return updated;
     });
   } catch (err) {
     if (saved) await storage.delete(saved.path).catch(() => undefined);
@@ -310,22 +373,38 @@ export async function setProductStatus(
   const expected = deps.expected;
   const parsed = productStatusSchema.safeParse(status);
   if (!parsed.success) throw new ValidationError("Choose a valid status.", { status: "Choose a valid status." });
+  const auditStatus = async (tx: Database, before: repo.ProductRecord, after: repo.ProductRecord) => {
+    // Re-requesting the current status is a no-op: no entry (AUDIT-01).
+    if (before.status === after.status) return;
+    await recordAdminAudit(tx, {
+      actor: { id: actor.id, email: actor.email },
+      action: "product.status_change",
+      entityType: "product",
+      entityId: after.id,
+      entityLabel: after.name,
+      changes: diffChanges({ status: [before.status, after.status] }),
+      audit: deps.audit,
+    });
+  };
   let row: repo.ProductRecord | null;
   if (parsed.data === "archived") {
-    row = expected
-      ? await db.transaction(async (tx) => {
-          const locked = await repo.lockById(id, tx);
-          if (!locked) return null;
-          assertExpectedProduct(locked, expected);
-          return repo.updateById(id, { status: parsed.data }, tx);
-        })
-      : await repo.updateById(id, { status: parsed.data }, db);
+    // Always a transaction, so the write and its audit entry commit together
+    // (AUDIT-02). The row lock was already taken when `expected` is set; without
+    // it, it also gives the audit entry an exact "from".
+    row = await db.transaction(async (tx) => {
+      const locked = await repo.lockById(id, tx);
+      if (!locked) return null;
+      assertExpectedProduct(locked, expected);
+      const updated = await repo.updateById(id, { status: parsed.data }, tx);
+      if (updated) await auditStatus(tx, locked, updated);
+      return updated;
+    });
   } else {
     // Un-archiving must not put a product into an archived category (CAT-06).
     // Share lock + status check in one transaction, so a concurrent archive
     // of the category cannot interleave.
     row = await db.transaction(async (tx) => {
-      const current = expected ? await repo.lockById(id, tx) : await repo.findById(id, tx);
+      const current = await repo.lockById(id, tx); // product lock first, then the category share lock
       if (!current) return null;
       assertExpectedProduct(current, expected);
       const category = await categoryRepo.lockById(current.categoryId, "share", tx);
@@ -333,7 +412,9 @@ export async function setProductStatus(
         const msg = `Its category "${category.name}" is archived. Reactivate the category or move the product first.`;
         throw new ValidationError(msg, { status: msg });
       }
-      return repo.updateById(id, { status: parsed.data }, tx);
+      const updated = await repo.updateById(id, { status: parsed.data }, tx);
+      if (updated) await auditStatus(tx, current, updated);
+      return updated;
     });
   }
   if (!row) throw new NotFoundError("That product no longer exists.");
