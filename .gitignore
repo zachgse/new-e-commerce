@@ -43,3 +43,5 @@ next-env.d.ts
 
 # local uploads (decisions.md D10), served by app/media
 /storage/
+# Playwright CLI output (may contain credentials)
+.playwright-cli/
