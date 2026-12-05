@@ -181,8 +181,26 @@ export async function createOrder(
 
 // ---------------------------------------------------------------- cancelOrder
 
+/**
+ * Optional stale-state guard (admin assistant, AI-11). Checked against the row
+ * locked by the same transaction that writes, so check and write are atomic.
+ * A mismatch throws ConflictError and changes nothing.
+ */
+export type ExpectedOrderState = { status?: OrderStatus; paymentStatus?: PaymentStatus };
+
+function assertExpected(order: Order, expected: ExpectedOrderState | undefined): void {
+  if (!expected) return;
+  const staleStatus = expected.status !== undefined && order.status !== expected.status;
+  const stalePayment = expected.paymentStatus !== undefined && order.paymentStatus !== expected.paymentStatus;
+  if (staleStatus || stalePayment) {
+    const now = staleStatus ? `status ${order.status}` : `payment status ${order.paymentStatus}`;
+    throw new ConflictError(`Changed since proposed (now ${now}), ask again.`);
+  }
+}
+
 type CancelOptions = {
   reason?: string;
+  expected?: ExpectedOrderState;
   /** Webhook expiry: only cancel a still-unpaid pending order. */
   onlyIfUnpaidPending?: boolean;
 };
@@ -209,6 +227,7 @@ async function cancelInternal(
 
     const isPrivileged = actor.role === "admin" || actor.role === "system";
     if (!isPrivileged && order.userId !== actor.id) throw new NotFoundError(); // AUTH-04
+    assertExpected(order, options.expected);
 
     if (order.status === "cancelled") {
       return { orderId, status: "cancelled" as const, changed: false, stockRestored: false };
@@ -258,9 +277,9 @@ export async function cancelOrder(
   db: Database,
   actor: OrderActor,
   orderId: string,
-  options: { reason?: string } = {},
+  options: { reason?: string; expected?: ExpectedOrderState } = {},
 ): Promise<CancelOrderResult> {
-  const r = await cancelInternal(db, actor, orderId, { reason: options.reason });
+  const r = await cancelInternal(db, actor, orderId, { reason: options.reason, expected: options.expected });
   if (!r) throw new ConflictError(); // unreachable without onlyIfUnpaidPending
   return r;
 }
@@ -273,16 +292,18 @@ export async function updateOrderStatus(
   orderId: string,
   to: OrderStatus,
   note?: string,
+  options: { expected?: ExpectedOrderState } = {},
 ): Promise<{ orderId: string; status: OrderStatus; changed: boolean; stockRestored: boolean }> {
   assertAdminActor(actor);
   if (to === "cancelled") {
-    const r = await cancelInternal(db, actor, orderId, { reason: note });
+    const r = await cancelInternal(db, actor, orderId, { reason: note, expected: options.expected });
     if (!r) throw new ConflictError();
     return { orderId, status: "cancelled", changed: r.changed, stockRestored: r.stockRestored };
   }
   return db.transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
     if (!order) throw new NotFoundError();
+    assertExpected(order, options.expected);
     const from = order.status as OrderStatus;
     // Re-requesting the current status is an idempotent no-op (no history row).
     if (from === to) return { orderId, status: to, changed: false, stockRestored: false };
@@ -305,11 +326,13 @@ export async function updatePaymentStatus(
   actor: OrderActor,
   orderId: string,
   to: PaymentStatus,
+  options: { expected?: ExpectedOrderState } = {},
 ): Promise<{ orderId: string; paymentStatus: PaymentStatus; changed: boolean }> {
   assertAdminActor(actor);
   return db.transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
     if (!order) throw new NotFoundError();
+    assertExpected(order, options.expected);
     const from = order.paymentStatus as PaymentStatus;
     if (from === to) return { orderId, paymentStatus: to, changed: false };
     if (!canTransitionPayment(from, to)) {

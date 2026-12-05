@@ -398,7 +398,7 @@ not "advanced analytics" (§8).
 | AI-08 | The assistant must never change data without an explicit admin confirmation of a server-stored proposal. | Must | 2 |
 | AI-09 | A proposal must be confirmable only by the admin who created it, within 10 minutes, and only once. | Must | 2 |
 | AI-10 | Confirmed changes must run through the same services and rules as the admin forms (validation, status transitions, stock rules, cache invalidation). | Must | 2 |
-| AI-11 | Each proposal row must record the value it expects to find; a row whose data changed since the proposal must be refused, not applied. | Must | 2 |
+| AI-11 | Each proposal row must record the values it expects to find: the "from" value of every field it changes, plus stock and status. A row whose recorded values changed since the proposal must be refused, not applied. Fields the proposal does not change are never overwritten: they are written back only as checked under the same row lock, so a concurrent edit to them is kept and does not block the row. | Must | 2 |
 | AI-12 | Allowed writes: categories (create, edit, change status); products (create as inactive, edit price, stock, category, description, change status); orders (change status, cancel, payment status for COD orders only). User roles and status, Stripe payment status and images must not be writable. | Must | 2 |
 | AI-13 | Batch proposals must allow at most 50 rows. The admin may exclude rows before confirming, and each row is applied independently with a per-row result. | Must | 2 |
 | AI-14 | When a reference matches more than one record, the assistant must ask the admin to choose and must not guess. | Must | 2 |

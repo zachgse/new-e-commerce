@@ -28,9 +28,12 @@ import type { AdminOrderRowDto, Paginated } from "@/features/orders/types";
 import { LOW_STOCK_THRESHOLD, type AdminProductPage } from "@/features/products/admin/types";
 import { listAdminProducts } from "@/features/products/admin/service";
 import { formatManilaDateTime } from "./dates";
-import type { AssistantTable, TableColumn } from "./protocol";
+import type { AssistantTable, ProposalPayload, TableColumn } from "./protocol";
+import { PROPOSAL_FUNCTION_DECLARATIONS, isProposalTool, runProposalTool } from "./proposal-tools";
 
-// Fixed, read-only tool set (AI-04). Every tool:
+// Fixed tool set. The read tools below (AI-04) never write; the propose tools
+// (proposal-tools.ts, AI-08) only store a proposal that the admin must confirm.
+// Every read tool:
 //   args     zod schema; the model's arguments are untrusted input
 //   run      calls a service/report function that does assertAdminActor
 //   toTable  the full result for the admin's UI (tables + CSV, AI-05)
@@ -38,7 +41,12 @@ import type { AssistantTable, TableColumn } from "./protocol";
 //            never includes customer email, phone or address (AI-06)
 // No tool accepts SQL or a free-form query language.
 
-export type ToolContext = { admin: AppUser; db?: Database };
+export type ToolContext = {
+  admin: AppUser;
+  db?: Database;
+  /** The admin's latest message; stored with any proposal a propose tool creates. */
+  requestText?: string;
+};
 type TableBody = Omit<AssistantTable, "id">;
 
 type Tool<A, R> = {
@@ -46,7 +54,7 @@ type Tool<A, R> = {
   description: string;
   parameters: Schema;
   args: z.ZodType<A, unknown>;
-  run(ctx: Required<ToolContext>, args: A): Promise<R>;
+  run(ctx: Required<Pick<ToolContext, "admin" | "db">>, args: A): Promise<R>;
   toTable(result: R, args: A): TableBody;
   toModel(result: R, args: A): Record<string, unknown>;
 };
@@ -426,18 +434,23 @@ export const ADMIN_TOOLS: readonly AnyTool[] = [
   asAny(listCategoriesTool),
 ];
 
-/** Gemini tool declarations for the fixed tool set. */
+/** Gemini declarations of the read tools only. */
 export const ADMIN_FUNCTION_DECLARATIONS = ADMIN_TOOLS.map((t) => ({
   name: t.name,
   description: t.description,
   parameters: t.parameters,
 }));
 
+/** Everything offered to Gemini: the read tools, then the propose tools (D14 phase 2). */
+export const ALL_FUNCTION_DECLARATIONS = [...ADMIN_FUNCTION_DECLARATIONS, ...PROPOSAL_FUNCTION_DECLARATIONS];
+
 export type ToolOutput = {
   /** Sent to the client UI (full rows, may include contact email). */
   table: TableBody | null;
   /** Sent to the model (explicit projection, no email / phone / address). */
   model: Record<string, unknown>;
+  /** Set by propose tools: a stored proposal for the admin's confirm card. */
+  proposal?: ProposalPayload | null;
 };
 
 function describeIssues(err: z.ZodError): string {
@@ -457,6 +470,14 @@ export async function executeTool(
   rawArgs: unknown,
   ctx: ToolContext,
 ): Promise<ToolOutput> {
+  if (isProposalTool(name)) {
+    const out = await runProposalTool(name, rawArgs, {
+      admin: ctx.admin,
+      db: ctx.db ?? defaultDb,
+      requestText: ctx.requestText ?? "",
+    });
+    return { table: null, model: out.model, proposal: out.proposal };
+  }
   const tool = ADMIN_TOOLS.find((t) => t.name === name) as Tool<unknown, unknown> | undefined;
   if (!tool) return { table: null, model: { error: "Unknown tool" } };
   const parsed = tool.args.safeParse(rawArgs ?? {});

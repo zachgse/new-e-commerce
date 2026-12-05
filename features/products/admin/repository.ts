@@ -89,6 +89,12 @@ export async function findById(id: string, db: Database = defaultDb): Promise<Pr
   return rows[0] ?? null;
 }
 
+/** Row-lock a product (SELECT ... FOR UPDATE). Call inside a transaction. */
+export async function lockById(id: string, db: Database): Promise<ProductRecord | null> {
+  const rows = await db.select().from(products).where(eq(products.id, id)).limit(1).for("update");
+  return rows[0] ?? null;
+}
+
 /** Product with its category name/status. */
 export async function findDetailedById(id: string, db: Database = defaultDb): Promise<AdminProductRow | null> {
   const rows = await db

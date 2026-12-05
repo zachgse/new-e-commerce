@@ -50,7 +50,7 @@ describe("streamAdminAssistantReply", () => {
     const arg = h.generate.mock.calls[0][0];
     expect(arg.model).toBe("m");
     expect(arg.config.maxOutputTokens).toBe(ADMIN_MAX_OUTPUT_TOKENS);
-    expect(arg.config.tools[0].functionDeclarations).toHaveLength(7);
+    expect(arg.config.tools[0].functionDeclarations).toHaveLength(16);
     expect(arg.config.systemInstruction).toContain("Asia/Manila");
     expect(arg.contents).toEqual([{ role: "user", parts: [{ text: "hi" }] }]);
   });
@@ -64,7 +64,7 @@ describe("streamAdminAssistantReply", () => {
     const events = await collect();
     expect(events.map((e) => e.type)).toEqual(["table", "table", "text"]);
     expect(events.filter((e) => e.type === "table").map((e) => (e as { id: string }).id)).toEqual(["t1", "t2"]);
-    expect(h.execute).toHaveBeenNthCalledWith(1, "find_orders", { limit: 5 }, { admin });
+    expect(h.execute).toHaveBeenNthCalledWith(1, "find_orders", { limit: 5 }, { admin, db: undefined, requestText: "hi" });
     // The contents array is shared and grows, so look for the entries by shape.
     const contents = h.generate.mock.calls[1][0].contents as { role: string; parts: P[] }[];
     const i = contents.findIndex((c) => c.parts.some((x) => (x.functionResponse as P | undefined)?.id === "c1"));

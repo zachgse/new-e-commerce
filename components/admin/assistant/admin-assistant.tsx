@@ -18,24 +18,34 @@ import {
   type AssistantTable,
 } from "@/features/admin-assistant/protocol";
 import { AssistantTableView } from "./assistant-table";
+import { ProposalCard, proposalCardSchema, type ProposalCardData } from "./proposal-card";
 
 // Separate from the storefront widget's "pasabuy-assistant" key.
 const STORAGE_KEY = ADMIN_ASSISTANT_STORAGE_KEY;
 const PANEL_ID = "admin-assistant-panel";
 const MAX_TABLES_PER_MESSAGE = 10;
+const MAX_PROPOSALS_PER_MESSAGE = 5;
+const MAX_NOTE_LENGTH = 600;
 const SUGGESTIONS = [
   "Sales this week",
   "Top products in the last 30 days",
   "Which products are low on stock?",
   "Orders by status this month",
+  "Which orders are still pending?",
 ];
 
-type ChatMessage = { role: "user" | "model"; text: string; tables: AssistantTable[] };
+type ChatMessage = {
+  role: "user" | "model";
+  text: string;
+  tables: AssistantTable[];
+  proposals: ProposalCardData[];
+};
 
 const storedMessageSchema = z.object({
   role: z.enum(["user", "model"]),
   text: z.string().max(MAX_MODEL_TEXT_LENGTH),
   tables: z.array(assistantTableSchema).max(MAX_TABLES_PER_MESSAGE).default([]),
+  proposals: z.array(proposalCardSchema).max(MAX_PROPOSALS_PER_MESSAGE).default([]),
 });
 
 function errorMessageFor(status: number): string {
@@ -45,11 +55,50 @@ function errorMessageFor(status: number): string {
   return "Something went wrong. Please try again.";
 }
 
-/** Only role + text go to the server; tables (which may hold contact emails) stay in the browser. */
+/** One line telling the model what became of a proposal, so follow-ups have context. */
+function proposalNote(p: ProposalCardData): string {
+  const o = p.outcome;
+  let state: string;
+  if (!o) {
+    state = Date.parse(p.expiresAt) <= Date.now() ? "expired, nothing was changed" : "waiting for the admin to confirm, nothing has changed yet";
+  } else if (o.status === "cancelled") {
+    state = "cancelled by the admin, nothing was changed";
+  } else if (o.status === "closed") {
+    state = `could not be confirmed: ${o.message}`;
+  } else {
+    const n = (k: string) => o.results.filter((r) => r.outcome === k).length;
+    const problems = o.results
+      .filter((r) => r.outcome === "skipped" || r.outcome === "failed")
+      .slice(0, 5)
+      .map((r) => {
+        const label = p.rows.find((row) => row.rowId === r.rowId)?.label ?? r.rowId;
+        return `${label}: ${r.outcome}${r.message ? ` (${r.message})` : ""}`;
+      });
+    state = `confirmed by the admin: ${n("applied")} applied, ${n("skipped")} skipped, ${n("failed")} failed, ${n("excluded")} excluded${problems.length ? `. ${problems.join("; ")}` : ""}`;
+  }
+  return `[Proposal "${p.summary}": ${state}]`;
+}
+
+/**
+ * Only role + text go to the server; tables (which may hold contact emails) stay in the browser.
+ * A reply that carried proposals also gets a note per proposal with its summary and outcome.
+ */
 function toRequestMessages(history: ChatMessage[]) {
   return history
-    .filter((m) => m.text.trim().length > 0)
-    .map((m) => ({ role: m.role, text: m.text.trim() }));
+    .map((m) => {
+      const base = m.text.trim().slice(0, MAX_MODEL_TEXT_LENGTH);
+      // Notes are the first thing cut: newest kept, each capped, total within what the text leaves.
+      let room = Math.max(0, MAX_MODEL_TEXT_LENGTH - base.length - 2);
+      const kept: string[] = [];
+      for (const note of m.proposals.map(proposalNote).reverse()) {
+        const cut = note.slice(0, MAX_NOTE_LENGTH);
+        if (cut.length + 1 > room) break;
+        kept.unshift(cut);
+        room -= cut.length + 1;
+      }
+      return { role: m.role, text: [base, kept.join("\n")].filter(Boolean).join("\n\n").trim() };
+    })
+    .filter((m) => m.text.length > 0);
 }
 
 export function AdminAssistant() {
@@ -57,6 +106,8 @@ export function AdminAssistant() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  // A proposal confirm is in flight: hold new messages so the chat state isn't raced.
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -164,9 +215,15 @@ export function AdminAssistant() {
       const decoder = new TextDecoder();
       let reply = "";
       const tables: AssistantTable[] = [];
+      const proposals: ProposalCardData[] = [];
       let buffer = "";
       const publish = () =>
-        setMessages([...history, { role: "model", text: reply, tables: [...tables] }]);
+        // Keep the current messages (card outcomes may have changed since `history` was taken).
+        setMessages((prev) =>
+          prev.length < history.length
+            ? prev
+            : [...prev.slice(0, history.length), { role: "model", text: reply, tables: [...tables], proposals: [...proposals] }],
+        );
       const handleLine = (line: string) => {
         if (!line.trim()) return;
         let data: unknown;
@@ -180,10 +237,16 @@ export function AdminAssistant() {
         if (event.data.type === "text") {
           // Cap so the stored history always passes the request schema.
           reply = (reply + event.data.text).slice(0, MAX_MODEL_TEXT_LENGTH);
-        } else if (tables.length < MAX_TABLES_PER_MESSAGE) {
-          const { type: _type, ...table } = event.data;
+        } else if (event.data.type === "table") {
+          if (tables.length < MAX_TABLES_PER_MESSAGE) {
+            const { type: _type, ...table } = event.data;
+            void _type;
+            tables.push(table);
+          }
+        } else if (proposals.length < MAX_PROPOSALS_PER_MESSAGE) {
+          const { type: _type, ...proposal } = event.data;
           void _type;
-          tables.push(table);
+          proposals.push(proposal);
         }
         publish();
       };
@@ -198,12 +261,14 @@ export function AdminAssistant() {
         }
       }
       handleLine(buffer);
-      if (!reply.trim() && tables.length === 0) {
+      if (!reply.trim() && tables.length === 0 && proposals.length === 0) {
         const msg = "The assistant returned an empty reply. Please try again.";
         setError(msg);
         setAnnouncement(msg);
       } else {
-        setAnnouncement(`Assistant replied: ${reply || `${tables.length} table(s)`}`);
+        setAnnouncement(
+          `Assistant replied: ${reply || `${tables.length} table(s), ${proposals.length} proposal(s) awaiting confirmation`}`,
+        );
       }
     } catch (err) {
       if ((err as { name?: string }).name !== "AbortError") {
@@ -222,11 +287,20 @@ export function AdminAssistant() {
 
   function send(text: string) {
     const trimmed = text.trim().slice(0, MAX_TEXT_LENGTH);
-    if (!trimmed || streaming) return;
-    const history: ChatMessage[] = [...messages, { role: "user", text: trimmed, tables: [] }];
+    if (!trimmed || streaming || confirming) return;
+    const history: ChatMessage[] = [...messages, { role: "user", text: trimmed, tables: [], proposals: [] }];
     setMessages(history);
     setInput("");
     void request(history);
+  }
+
+  /** Replace one proposal card (confirm / cancel result) in the stored chat. */
+  function updateProposal(messageIndex: number, next: ProposalCardData) {
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === messageIndex ? { ...m, proposals: m.proposals.map((p) => (p.id === next.id ? next : p)) } : m,
+      ),
+    );
   }
 
   function onSubmit(e: FormEvent) {
@@ -300,7 +374,8 @@ export function AdminAssistant() {
               <div className="flex flex-col gap-3 text-sm">
                 <p className="rounded-lg border border-line bg-brand-50 px-3 py-2 text-black">
                   Ask about sales, top products, low stock, orders or the catalog. Dates use Manila time. I can
-                  only read data for now; to change something, use the admin pages.
+                  also propose changes to categories, products and orders; nothing changes until you press
+                  Confirm on the card.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {SUGGESTIONS.map((s) => (
@@ -329,6 +404,9 @@ export function AdminAssistant() {
               >
                 {m.tables.map((t) => (
                   <AssistantTableView key={t.id} table={t} />
+                ))}
+                {m.proposals.map((p) => (
+                  <ProposalCard key={p.id} proposal={p} busy={streaming} onConfirmingChange={setConfirming} onChange={(next) => updateProposal(i, next)} />
                 ))}
                 {m.text && <span className="break-words whitespace-pre-wrap">{m.text}</span>}
               </div>
@@ -365,17 +443,17 @@ export function AdminAssistant() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKeyDown}
-              disabled={streaming}
+              disabled={streaming || confirming}
               rows={1}
               maxLength={MAX_TEXT_LENGTH}
-              placeholder="Ask about sales, stock or orders"
+              placeholder="Ask about sales, stock or orders, or request a change"
               className="max-h-28 min-h-10 flex-1 resize-none rounded-md border border-line px-3 py-2 text-sm text-black placeholder:text-black/50 disabled:cursor-not-allowed disabled:opacity-50"
             />
             <Button
               type="submit"
               size="icon"
               aria-label="Send message"
-              disabled={streaming || !input.trim()}
+              disabled={streaming || confirming || !input.trim()}
               icon={<Send aria-hidden className="size-4" />}
             />
           </form>

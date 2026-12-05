@@ -184,7 +184,11 @@ describe("streaming (AI-05)", () => {
       { type: "text", text: "your categories." },
     ]);
     // The tool ran as the authenticated admin.
-    expect(h.execute).toHaveBeenCalledWith("list_categories", {}, { admin: expect.objectContaining({ id: adminId, role: "admin" }) });
+    expect(h.execute).toHaveBeenCalledWith("list_categories", {}, {
+      admin: expect.objectContaining({ id: adminId, role: "admin" }),
+      db: undefined,
+      requestText: "top products this week",
+    });
   });
 
   it("the model never receives table rows: only the toModel projection", async () => {
@@ -200,14 +204,38 @@ describe("streaming (AI-05)", () => {
     expect(JSON.stringify(h.generate.mock.calls[1][0].contents)).toContain("PB-000001");
   });
 
-  it("only the 7 read tools are declared to Gemini (no write tool)", async () => {
+  it("the 7 read + 9 propose tools are declared to Gemini (nothing for users, roles, Stripe payments or images)", async () => {
     await (await post(body)).text();
     const cfg = h.generate.mock.calls[0][0];
     expect(cfg.model).toBe("gm");
     const decls = cfg.config.tools.flatMap((t: { functionDeclarations: { name: string }[] }) => t.functionDeclarations);
-    expect(decls.map((d: { name: string }) => d.name).sort()).toEqual(
-      ["find_orders", "find_products", "list_categories", "low_stock", "orders_breakdown", "sales_summary", "top_products"].sort(),
+    const names: string[] = decls.map((d: { name: string }) => d.name);
+    expect([...names].sort()).toEqual(
+      [
+        "find_orders",
+        "find_products",
+        "list_categories",
+        "low_stock",
+        "orders_breakdown",
+        "sales_summary",
+        "top_products",
+        "propose_create_category",
+        "propose_update_category",
+        "propose_set_category_status",
+        "propose_create_product",
+        "propose_update_product",
+        "propose_set_product_status",
+        "propose_set_order_status",
+        "propose_cancel_orders",
+        "propose_set_cod_payment_status",
+      ].sort(),
     );
+    expect(names).toHaveLength(16);
+    // AI-12: no tool for users/roles, Stripe payment status or images; every write is a proposal.
+    for (const n of names) expect(n).not.toMatch(/user|role|stripe|image|refund|delete|sql/);
+    for (const n of names.filter((x) => !/^(find_|list_|low_|orders_|sales_|top_)/.test(x))) {
+      expect(n.startsWith("propose_")).toBe(true);
+    }
     expect(cfg.config.tools).toHaveLength(1);
   });
 

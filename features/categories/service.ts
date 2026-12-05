@@ -5,7 +5,7 @@ import { assertAdminActor } from "@/lib/auth/assert-admin";
 import { parseInput } from "@/lib/actions/run-action";
 import { db as defaultDb, type Database } from "@/lib/db/client";
 import type { CategoryStatus } from "@/lib/domain/constants";
-import { NotFoundError, ValidationError } from "@/lib/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { isUniqueViolation } from "@/features/products/admin/repository";
 import * as repo from "./repository";
 import { categoryInputSchema, categoryStatusSchema, MAX_CATEGORY_SLUG, slugify } from "./schemas";
@@ -15,7 +15,32 @@ import type { AdminCategory } from "./types";
 // point takes the acting user (resolved by the caller via requireAdmin()) and
 // re-asserts it. Admin data is always request-time (never cached).
 
+/**
+ * Stale-state guard (admin assistant, AI-11): values the category must still
+ * have. Checked under the row lock of the transaction that writes.
+ */
+export type ExpectedCategory = { name?: string; status?: CategoryStatus; slug?: string; description?: string };
 export type CategoryDeps = { db?: Database };
+export type CategoryWriteDeps = CategoryDeps & { expected?: ExpectedCategory };
+
+function assertExpectedCategory(
+  row: { name: string; status: string; slug: string; description: string | null },
+  expected: ExpectedCategory | undefined,
+) {
+  if (!expected) return;
+  if (expected.name !== undefined && row.name !== expected.name) {
+    throw new ConflictError(`Changed since proposed (now named "${row.name}"), ask again.`);
+  }
+  if (expected.status !== undefined && row.status !== expected.status) {
+    throw new ConflictError(`Changed since proposed (now ${row.status}), ask again.`);
+  }
+  if (expected.slug !== undefined && row.slug !== expected.slug) {
+    throw new ConflictError(`Changed since proposed (slug is now "${row.slug}"), ask again.`);
+  }
+  if (expected.description !== undefined && (row.description ?? "") !== expected.description) {
+    throw new ConflictError("Changed since proposed (the description was edited), ask again.");
+  }
+}
 
 const NAME_TAKEN = "A category with that name already exists.";
 const SLUG_TAKEN = "That slug is already in use. Choose another.";
@@ -121,9 +146,10 @@ async function writeCategory(
   id: string,
   values: Partial<repo.CategoryWrite>,
   currentStatus: string,
+  expected?: ExpectedCategory,
 ): Promise<repo.CategoryRow> {
   const archiving = values.status === "archived" && currentStatus !== "archived";
-  if (!archiving) {
+  if (!archiving && !expected) {
     const row = await repo.updateById(id, values, db);
     if (!row) throw new NotFoundError(NOT_FOUND);
     return row;
@@ -131,7 +157,8 @@ async function writeCategory(
   return db.transaction(async (tx) => {
     const locked = await repo.lockById(id, "update", tx);
     if (!locked) throw new NotFoundError(NOT_FOUND);
-    if (locked.status !== "archived") {
+    assertExpectedCategory(locked, expected);
+    if (archiving && locked.status !== "archived") {
       const n = await repo.countNonArchivedProducts(id, tx);
       if (n > 0) {
         const msg = archiveBlockedMessage(values.name ?? locked.name, n);
@@ -148,7 +175,7 @@ export async function updateCategory(
   actor: AppUser,
   id: string,
   raw: unknown,
-  deps: CategoryDeps = {},
+  deps: CategoryWriteDeps = {},
 ): Promise<{ category: AdminCategory; previousSlug: string }> {
   assertAdminActor(actor);
   const db = deps.db ?? defaultDb;
@@ -170,6 +197,7 @@ export async function updateCategory(
       id,
       { name: input.name, slug, description: input.description ?? null, status: input.status },
       existing.status,
+      deps.expected,
     );
   } catch (err) {
     return rethrowUnique(err, input.name, id, db);
@@ -184,7 +212,7 @@ export async function setCategoryStatus(
   actor: AppUser,
   id: string,
   status: unknown,
-  deps: CategoryDeps = {},
+  deps: CategoryWriteDeps = {},
 ): Promise<{ category: AdminCategory; previousSlug: string }> {
   assertAdminActor(actor);
   const db = deps.db ?? defaultDb;
@@ -193,7 +221,7 @@ export async function setCategoryStatus(
   const existing = await repo.findById(id, db);
   if (!existing) throw new NotFoundError(NOT_FOUND);
 
-  await writeCategory(db, id, { status: parsed.data }, existing.status);
+  await writeCategory(db, id, { status: parsed.data }, existing.status, deps.expected);
   const fresh = await repo.findWithCount(id, db);
   if (!fresh) throw new NotFoundError(NOT_FOUND);
   return { category: toAdminCategory(fresh), previousSlug: existing.slug };

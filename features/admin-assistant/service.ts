@@ -1,15 +1,24 @@
 import "server-only";
 import { GoogleGenAI, type Content, type FunctionCall, type Part } from "@google/genai";
 import type { AppUser } from "@/lib/auth/session";
+import type { Database } from "@/lib/db/client";
 import type { AssistantMessage } from "@/features/assistant/schemas";
 import { manilaDay, manilaWeekday } from "./dates";
 import { buildSystemInstruction, sanitizeAdminPath } from "./prompt";
 import { ADMIN_MAX_OUTPUT_TOKENS, MAX_ADMIN_TOOL_ROUNDS, type AssistantEvent } from "./protocol";
-import { ADMIN_FUNCTION_DECLARATIONS, executeTool } from "./tools";
+import { ALL_FUNCTION_DECLARATIONS, executeTool } from "./tools";
 
 const FRIENDLY_ERROR = "Sorry, I couldn't respond right now. Please try again in a moment.";
 const NO_ANSWER = "I couldn't finish that in one go. Please narrow the request.";
 const FRIENDLY_BUSY = "The assistant is busy at the moment. Please try again in a minute.";
+
+/** The admin's latest message, kept with a proposal as its audit context (max 1000 chars). */
+function latestUserText(messages: AssistantMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") return messages[i].text.slice(0, 1000);
+  }
+  return "";
+}
 
 function isQuotaError(err: unknown): boolean {
   const e = err as { status?: number; code?: number } | null;
@@ -25,6 +34,7 @@ function isQuotaError(err: unknown): boolean {
 export async function* streamAdminAssistantReply(
   messages: AssistantMessage[],
   config: { apiKey: string; model: string; admin: AppUser; path: string; signal?: AbortSignal },
+  deps: { db?: Database } = {},
 ): AsyncGenerator<AssistantEvent> {
   const signal = config.signal;
   const ai = new GoogleGenAI({ apiKey: config.apiKey });
@@ -34,7 +44,8 @@ export async function* streamAdminAssistantReply(
     path: sanitizeAdminPath(config.path),
   });
   const contents: Content[] = messages.map((m) => ({ role: m.role, parts: [{ text: m.text }] }));
-  const tools = [{ functionDeclarations: ADMIN_FUNCTION_DECLARATIONS }];
+  const tools = [{ functionDeclarations: ALL_FUNCTION_DECLARATIONS }];
+  const requestText = latestUserText(messages);
   let tableCount = 0;
   let emittedText = false;
 
@@ -90,11 +101,16 @@ export async function* streamAdminAssistantReply(
       const responses: Part[] = [];
       for (const call of calls) {
         if (signal?.aborted) return;
-        const out = await executeTool(call.name ?? "", call.args, { admin: config.admin });
+        const out = await executeTool(call.name ?? "", call.args, {
+          admin: config.admin,
+          db: deps.db,
+          requestText,
+        });
         if (out.table) {
           tableCount += 1;
           yield { type: "table", id: `t${tableCount}`, ...out.table };
         }
+        if (out.proposal) yield { type: "proposal", ...out.proposal };
         responses.push({ functionResponse: { id: call.id, name: call.name, response: out.model } });
       }
       contents.push({ role: "user", parts: responses });

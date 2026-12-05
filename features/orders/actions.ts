@@ -2,7 +2,6 @@
 
 // Thin server actions: authenticate -> validate -> call service -> invalidate.
 // All business rules live in services/order-service.ts (AUTH-05, ORD-13).
-import { revalidatePath, updateTag } from "next/cache";
 import { headers } from "next/headers";
 import { requireAdmin, requireUser } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
@@ -12,7 +11,6 @@ import { clientIpFrom, consumeRateLimit } from "@/lib/rate-limit";
 import { runAction, parseInput } from "@/lib/actions/run-action";
 import type { ActionResult } from "@/lib/actions/result";
 import { getEnv } from "@/lib/env";
-import { categoriesTag, productTag, productsTag } from "@/features/products/cache";
 import { getPaymentProvider } from "@/features/payments";
 import {
   cancelOrderSchema,
@@ -23,12 +21,8 @@ import {
   updateOrderStatusSchema,
   updatePaymentStatusSchema,
 } from "./schemas";
-import {
-  getItemsForOrder,
-  getOrderById,
-  getProductSlugsForOrder,
-  setStripeSessionId,
-} from "./repositories/order-repository";
+import { afterCancel, invalidateOrderPages, invalidateStockCaches } from "./after-write";
+import { getItemsForOrder, getOrderById, setStripeSessionId } from "./repositories/order-repository";
 import {
   cancelOrder,
   createOrder,
@@ -47,33 +41,6 @@ import type {
 const LOOKUP_WINDOW_MS = 10 * 60 * 1000;
 const LOOKUP_MAX_PER_IP = 10;
 const LOOKUP_MAX_PER_ORDER = 5;
-
-/** Stock changed: expire catalog caches so the storefront shows real stock. */
-async function invalidateStockCaches(orderId: string): Promise<void> {
-  const slugs = await getProductSlugsForOrder(db, orderId);
-  updateTag(productsTag);
-  updateTag(categoriesTag);
-  for (const slug of slugs) updateTag(productTag(slug));
-}
-
-function invalidateOrderPages(orderId: string): void {
-  revalidatePath("/orders");
-  revalidatePath(`/orders/${orderId}`);
-  revalidatePath("/admin/orders");
-  revalidatePath("/admin");
-}
-
-/** After a cancel: stop a still-open Stripe session so it can't be paid later. */
-async function afterCancel(orderId: string, result: { changed: boolean; stockRestored: boolean }) {
-  if (result.stockRestored) await invalidateStockCaches(orderId);
-  if (result.changed) {
-    const order = await getOrderById(db, orderId);
-    if (order?.paymentMethod === "stripe" && order.paymentStatus === "unpaid" && order.stripeSessionId) {
-      await getPaymentProvider()?.expireCheckoutSession(order.stripeSessionId);
-    }
-  }
-  invalidateOrderPages(orderId);
-}
 
 // ------------------------------------------------------------------ customer
 

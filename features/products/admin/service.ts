@@ -5,7 +5,7 @@ import { db as defaultDb, type Database } from "@/lib/db/client";
 import { parseInput } from "@/lib/actions/run-action";
 import type { CategoryStatus, ProductStatus } from "@/lib/domain/constants";
 import { toCents } from "@/lib/domain/money";
-import { NotFoundError, ValidationError } from "@/lib/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { getStorage, validateImageUpload, type StorageAdapter } from "@/lib/storage";
 import { assertAdminActor } from "@/lib/auth/assert-admin";
 import * as categoryRepo from "@/features/categories/repository";
@@ -20,6 +20,43 @@ import type { AdminProduct, AdminProductPage } from "./types";
 // No function here reads a cache; admin data is always request-time.
 
 export type ProductDeps = { db?: Database; storage?: StorageAdapter };
+
+/**
+ * Stale-state guard (admin assistant, AI-11): values the product must still
+ * have. Compared under a FOR UPDATE row lock in the transaction that writes,
+ * so check and write are atomic. A mismatch throws ConflictError.
+ */
+export type ExpectedProduct = {
+  status?: ProductStatus;
+  amount?: string;
+  categoryId?: string;
+  stock?: number;
+  name?: string;
+  description?: string;
+  slug?: string;
+};
+export type ProductWriteDeps = ProductDeps & { expected?: ExpectedProduct };
+
+function assertExpectedProduct(row: repo.ProductRecord, expected: ExpectedProduct | undefined) {
+  if (!expected) return;
+  const now =
+    expected.status !== undefined && row.status !== expected.status
+      ? `status ${row.status}`
+      : expected.amount !== undefined && row.amount !== expected.amount
+        ? `price ${row.amount}`
+        : expected.categoryId !== undefined && row.categoryId !== expected.categoryId
+          ? "a different category"
+          : expected.stock !== undefined && row.stock !== expected.stock
+            ? `stock ${row.stock}`
+            : expected.name !== undefined && row.name !== expected.name
+              ? `named "${row.name}"`
+              : expected.slug !== undefined && row.slug !== expected.slug
+                ? `slug ${row.slug}`
+                : expected.description !== undefined && (row.description ?? "") !== expected.description
+                  ? "a different description"
+                  : null;
+  if (now) throw new ConflictError(`Changed since proposed (now ${now}), ask again.`);
+}
 
 const SLUG_TAKEN = "That slug is already in use. Choose another.";
 
@@ -187,10 +224,11 @@ export async function updateProduct(
   id: string,
   raw: unknown,
   image: File | null,
-  deps: ProductDeps = {},
+  deps: ProductWriteDeps = {},
 ): Promise<{ product: AdminProduct; previousSlug: string }> {
   assertAdminActor(actor);
   const db = deps.db ?? defaultDb;
+  const expected = deps.expected;
   const existing = await repo.findById(id, db);
   if (!existing) throw new NotFoundError("That product no longer exists.");
 
@@ -221,12 +259,19 @@ export async function updateProduct(
       description: input.description ?? null,
       categoryId: input.categoryId,
       amount: input.amount,
-      status: input.status,
+      // With an expected status the row is verified under lock to still have it,
+      // so leave the column alone rather than rewrite a possibly stale value.
+      ...(expected?.status !== undefined && input.status === expected.status ? {} : { status: input.status }),
       ...(stockUntouched ? {} : { stock: input.stock }),
       // Keep the existing image unless a new one was uploaded.
       ...(saved ? { image: saved.url } : {}),
     };
     row = await db.transaction(async (tx) => {
+      if (expected) {
+        const locked = await repo.lockById(id, tx);
+        if (!locked) throw new NotFoundError("That product no longer exists.");
+        assertExpectedProduct(locked, expected);
+      }
       await assertAssignableCategory(tx, input.categoryId, existing.categoryId, input.status);
       return checkStock
         ? repo.updateByIdIfStock(id, values, expectedStock, tx)
@@ -258,22 +303,31 @@ export async function setProductStatus(
   actor: AppUser,
   id: string,
   status: unknown,
-  deps: ProductDeps = {},
+  deps: ProductWriteDeps = {},
 ): Promise<{ product: AdminProduct; previousSlug: string }> {
   assertAdminActor(actor);
   const db = deps.db ?? defaultDb;
+  const expected = deps.expected;
   const parsed = productStatusSchema.safeParse(status);
   if (!parsed.success) throw new ValidationError("Choose a valid status.", { status: "Choose a valid status." });
   let row: repo.ProductRecord | null;
   if (parsed.data === "archived") {
-    row = await repo.updateById(id, { status: parsed.data }, db);
+    row = expected
+      ? await db.transaction(async (tx) => {
+          const locked = await repo.lockById(id, tx);
+          if (!locked) return null;
+          assertExpectedProduct(locked, expected);
+          return repo.updateById(id, { status: parsed.data }, tx);
+        })
+      : await repo.updateById(id, { status: parsed.data }, db);
   } else {
     // Un-archiving must not put a product into an archived category (CAT-06).
     // Share lock + status check in one transaction, so a concurrent archive
     // of the category cannot interleave.
     row = await db.transaction(async (tx) => {
-      const current = await repo.findById(id, tx);
+      const current = expected ? await repo.lockById(id, tx) : await repo.findById(id, tx);
       if (!current) return null;
+      assertExpectedProduct(current, expected);
       const category = await categoryRepo.lockById(current.categoryId, "share", tx);
       if (category?.status === "archived") {
         const msg = `Its category "${category.name}" is archived. Reactivate the category or move the product first.`;
