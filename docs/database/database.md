@@ -373,6 +373,7 @@ Where this section differs from sections 3-8, **this section wins**.
 | `categories` | New table, see 9.6. | D9 |
 | `orders` | Added `contact_email` (guest lookup), `payment_method` (`cod`\|`stripe`), `stripe_session_id` (nullable, unique), `stock_deducted` (bool), `stock_restored_at` (nullable timestamptz), `idempotency_key` (nullable, unique per `user_id`). | D4, D6, D11, INV-06/07 |
 | `order_status_history` | New: `id, order_id, status, note, changed_by (nullable FK users, SET NULL), created_at`; index on `order_id`. Needed for the order status timeline. | UI.md |
+| `admin_assistant_actions` | New: persisted proposals and audit trail for the admin AI assistant, see 9.7. Migration `0002_far_bedlam`. | D14, AI-08/09/11/13/15 |
 
 ### 9.2.1 Admin password login
 
@@ -455,3 +456,44 @@ Admin-managed product categories (D9).
     non-active categories on the storefront, are service/query rules.
 -   Migration `0001_add_categories` drops `products.category` without a
     backfill (dev data only). Apply it on a fresh or reseeded database.
+
+### 9.7 `admin_assistant_actions`
+
+Persisted proposals and audit trail for the admin AI assistant (D14). The
+assistant never writes directly: it stores a proposal, the admin confirms it,
+and the server executes it through the existing services.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `id` | UUID | Yes | Primary key, `gen_random_uuid()` |
+| `admin_id` | UUID | Yes | FK `users.id` `ON DELETE RESTRICT` (requesting admin; users are archived, never deleted) |
+| `kind` | VARCHAR(40) | Yes | CHECK in `ADMIN_ASSISTANT_ACTION_KINDS` (`create_category`, `update_category`, `set_category_status`, `create_product`, `update_product`, `set_product_status`, `set_order_status`, `cancel_orders`, `set_cod_payment_status`) |
+| `status` | VARCHAR(20) | Yes | Default `proposed`; CHECK in `ADMIN_ASSISTANT_ACTION_STATUSES` (`proposed`, `executing`, `completed`, `cancelled`, `expired`) |
+| `request_text` | TEXT | Yes | Admin message behind the proposal; the app truncates to 1,000 chars; CHECK `char_length <= 1000` |
+| `summary` | TEXT | Yes | Short human description |
+| `rows` | JSONB | Yes | Array of `ProposalRow` (`lib/db/types.ts`); CHECK array with 1 to 50 elements (AI-13) |
+| `results` | JSONB | No | Array of `RowResult` (`lib/db/types.ts`) after execution |
+| `created_at` | TIMESTAMPTZ | Yes | UTC, default `now()` |
+| `expires_at` | TIMESTAMPTZ | Yes | App sets `created_at + 10 min` |
+| `confirmed_at` | TIMESTAMPTZ | No | CHECK: not null when status is `executing` or `completed` |
+| `completed_at` | TIMESTAMPTZ | No | CHECK: not null if and only if status is `completed` |
+
+Indexes: `(admin_id, created_at DESC)` (`admin_assistant_actions_admin_created_idx`),
+`(status)` (`admin_assistant_actions_status_idx`).
+
+Status lifecycle: `proposed -> executing -> completed`; `proposed -> cancelled`;
+`proposed -> expired`. There is no transition out of `completed`, `cancelled`,
+or `expired`. The DB does not enforce the transitions; the service does.
+
+Single-use rule: confirmation claims the proposal with one conditional update
+and proceeds only if exactly one row was updated:
+
+```sql
+UPDATE admin_assistant_actions
+SET status = 'executing', confirmed_at = now()
+WHERE id = $1 AND admin_id = $2 AND status = 'proposed' AND expires_at > now();
+```
+
+A second confirm, a different admin, or an expired proposal updates zero rows.
+`expired` is set lazily (or by a sweep) for `proposed` rows past `expires_at`.
+Rows are never deleted; they are the audit log.

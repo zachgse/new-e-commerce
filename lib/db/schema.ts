@@ -12,6 +12,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   numeric,
   pgSequence,
   pgTable,
@@ -21,7 +22,10 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
+import type { ProposalRow, RowResult } from "./types";
 import {
+  ADMIN_ASSISTANT_ACTION_KINDS,
+  ADMIN_ASSISTANT_ACTION_STATUSES,
   CATEGORY_STATUSES,
   ORDER_STATUSES,
   PAYMENT_METHODS,
@@ -318,8 +322,65 @@ export const orderStatusHistory = pgTable(
   ],
 );
 
+// ------------------------------------------- admin_assistant_actions
+// Persisted proposals + audit trail for the admin AI assistant (D14).
+// Lifecycle: proposed -> executing -> completed; proposed -> cancelled|expired.
+// `executing` is the single-use claim (conditional UPDATE on status='proposed').
+export const adminAssistantActions = pgTable(
+  "admin_assistant_actions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    adminId: uuid("admin_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    kind: varchar("kind", { length: 40 }).notNull(),
+    status: varchar("status", { length: 20 }).notNull().default("proposed"),
+    requestText: text("request_text").notNull(),
+    summary: text("summary").notNull(),
+    rows: jsonb("rows").$type<ProposalRow[]>().notNull(),
+    results: jsonb("results").$type<RowResult[]>(),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("admin_assistant_actions_admin_created_idx").on(
+      t.adminId,
+      t.createdAt.desc(),
+    ),
+    index("admin_assistant_actions_status_idx").on(t.status),
+    check(
+      "admin_assistant_actions_kind_check",
+      inList(t.kind, ADMIN_ASSISTANT_ACTION_KINDS),
+    ),
+    check(
+      "admin_assistant_actions_status_check",
+      inList(t.status, ADMIN_ASSISTANT_ACTION_STATUSES),
+    ),
+    check(
+      "admin_assistant_actions_request_text_check",
+      sql`char_length(${t.requestText}) <= 1000`,
+    ),
+    check(
+      "admin_assistant_actions_rows_check",
+      sql`case when jsonb_typeof(${t.rows}) = 'array' then jsonb_array_length(${t.rows}) between 1 and 50 else false end`,
+    ),
+    check(
+      "admin_assistant_actions_confirmed_check",
+      sql`${t.status} not in ('executing', 'completed') or ${t.confirmedAt} is not null`,
+    ),
+    check(
+      "admin_assistant_actions_completed_check",
+      sql`(${t.status} = 'completed') = (${t.completedAt} is not null)`,
+    ),
+  ],
+);
+
 // ---------------------------------------------------------------- types
-export type User = typeof users.$inferSelect;
+export type AdminAssistantAction = typeof adminAssistantActions.$inferSelect;
+export type NewAdminAssistantAction = typeof adminAssistantActions.$inferInsert;
+export type User= typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Session = typeof sessions.$inferSelect;
 export type Account = typeof accounts.$inferSelect;

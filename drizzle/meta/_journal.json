@@ -15,6 +15,13 @@
       "when": 1796218126238,
       "tag": "0001_add_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796475734373,
+      "tag": "0002_far_bedlam",
+      "breakpoints": true
     }
   ]
 }

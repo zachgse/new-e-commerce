@@ -41,6 +41,32 @@ export type UserRole = (typeof USER_ROLES)[number];
 export const USER_STATUSES = ["active", "inactive"] as const;
 export type UserStatus = (typeof USER_STATUSES)[number];
 
+/** Write tools of the admin assistant (D14, AI-08). */
+export const ADMIN_ASSISTANT_ACTION_KINDS = [
+  "create_category",
+  "update_category",
+  "set_category_status",
+  "create_product",
+  "update_product",
+  "set_product_status",
+  "set_order_status",
+  "cancel_orders",
+  "set_cod_payment_status",
+] as const;
+export type AdminAssistantActionKind =
+  (typeof ADMIN_ASSISTANT_ACTION_KINDS)[number];
+
+/** proposed -> executing -> completed; proposed -> cancelled | expired. */
+export const ADMIN_ASSISTANT_ACTION_STATUSES = [
+  "proposed",
+  "executing",
+  "completed",
+  "cancelled",
+  "expired",
+] as const;
+export type AdminAssistantActionStatus =
+  (typeof ADMIN_ASSISTANT_ACTION_STATUSES)[number];
+
 /** Allowed order status transitions (decisions.md). */
 export const ORDER_STATUS_TRANSITIONS: Readonly<
   Record<OrderStatus, readonly OrderStatus[]>

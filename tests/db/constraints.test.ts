@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "@/lib/db/testing";
-import { categories, orderItems, orders, products, users } from "@/lib/db/schema";
+import { adminAssistantActions, categories, orderItems, orders, products, users } from "@/lib/db/schema";
 import {
   dbError,
   insertCategory,
@@ -425,5 +425,75 @@ describe("categories constraints (CAT-02, CAT-04, CAT-05, CAT-09)", () => {
     const c = await insertCategory(db);
     await db.delete(categories).where(eq(categories.id, c.id));
     expect(await db.select().from(categories)).toHaveLength(0);
+  });
+});
+
+describe("admin_assistant_actions constraints (AI-08, AI-09, AI-13, AI-15)", () => {
+  const row = { rowId: "r1", entity: "product", entityId: null, label: "x", changes: {}, expected: {} };
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...row, rowId: `r${i}` }));
+  const make = async (over: Record<string, unknown> = {}) => {
+    const u = await insertUser(db, { role: "admin" });
+    return db
+      .insert(adminAssistantActions)
+      .values({
+        adminId: u.id,
+        kind: "create_product",
+        requestText: "do it",
+        summary: "s",
+        rows: [row],
+        expiresAt: new Date(Date.now() + 600_000),
+        ...over,
+      } as typeof adminAssistantActions.$inferInsert)
+      .returning();
+  };
+
+  it("accepts a valid proposal with defaults", async () => {
+    const [a] = await make();
+    expect(a.status).toBe("proposed");
+    expect(a.results).toBeNull();
+  });
+
+  it("rejects rows that are not an array", async () => {
+    expect(await dbError(make({ rows: { a: 1 } }))).toMatch(/admin_assistant_actions_rows_check/);
+  });
+
+  it("rejects 0 rows and 51 rows, accepts 50", async () => {
+    expect(await dbError(make({ rows: [] }))).toMatch(/admin_assistant_actions_rows_check/);
+    expect(await dbError(make({ rows: many(51) }))).toMatch(/admin_assistant_actions_rows_check/);
+    await make({ rows: many(50) });
+  });
+
+  it("rejects an invalid status or kind", async () => {
+    expect(await dbError(make({ status: "done" }))).toMatch(/admin_assistant_actions_status_check/);
+    expect(await dbError(make({ kind: "delete_product" }))).toMatch(/admin_assistant_actions_kind_check/);
+  });
+
+  it("rejects request_text over 1000 chars, accepts exactly 1000", async () => {
+    expect(await dbError(make({ requestText: "a".repeat(1001) }))).toMatch(
+      /admin_assistant_actions_request_text_check/,
+    );
+    await make({ requestText: "a".repeat(1000) });
+  });
+
+  it("rejects completed without completed_at and executing without confirmed_at", async () => {
+    const now = new Date();
+    expect(await dbError(make({ status: "completed", confirmedAt: now }))).toMatch(
+      /admin_assistant_actions_completed_check/,
+    );
+    expect(await dbError(make({ status: "executing" }))).toMatch(
+      /admin_assistant_actions_confirmed_check/,
+    );
+    await make({ status: "completed", confirmedAt: now, completedAt: now });
+  });
+
+  it("rejects completed_at on a non-completed action", async () => {
+    expect(await dbError(make({ completedAt: new Date() }))).toMatch(
+      /admin_assistant_actions_completed_check/,
+    );
+  });
+
+  it("rejects deleting a user referenced by an action", async () => {
+    const [a] = await make();
+    expect(await dbError(db.delete(users).where(eq(users.id, a.adminId)))).toMatch(FK);
   });
 });
