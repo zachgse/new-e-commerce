@@ -1,5 +1,6 @@
 // UI-safe DTOs and shared order types. Pure module (client + server).
-// Money is integer cents; dates are ISO-8601 UTC strings.
+// Money is integer cents; dates are ISO-8601 UTC strings. Day boundaries ("today", report days) are
+// Asia/Manila (STORE_TIME_ZONE).
 import type {
   OrderStatus,
   PaymentMethod,
@@ -74,9 +75,9 @@ export type OrderStats = {
   totalOrders: number;
   /** Sum of total_amount of paid, non-cancelled orders. */
   revenueCents: number;
-  /** Created since 00:00 UTC today. */
+  /** Created since 00:00 Asia/Manila today. */
   ordersToday: number;
-  /** Created since 00:00 UTC Monday of the current week. */
+  /** Created since 00:00 Asia/Manila Monday of the current week. */
   ordersThisWeek: number;
 };
 

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ChevronDown, LayoutDashboard, LogOut, Package, User } from "lucide-react";
 import { authClient } from "@/lib/auth/client";
 import { toast } from "@/components/ui/toaster";
+import { clearAdminAssistantHistory } from "@/features/admin-assistant/history";
 
 /**
  * Account dropdown for registered users. The Admin link is a UI convenience
@@ -44,6 +45,7 @@ export function AccountMenu({ name, isAdmin }: { name: string; isAdmin: boolean 
     try {
       const { error } = await authClient.signOut();
       if (error) throw new Error(error.message);
+      clearAdminAssistantHistory();
       setOpen(false);
       toast.success("You have been logged out.");
       router.replace("/");

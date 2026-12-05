@@ -81,8 +81,8 @@ export function AdminOrderFilters({
             </option>
           ))}
         </Select>
-        <Input name="from" type="date" label="From (UTC)" defaultValue={filters.from ?? ""} />
-        <Input name="to" type="date" label="To (UTC)" defaultValue={filters.to ?? ""} />
+        <Input name="from" type="date" label="From (Manila)" defaultValue={filters.from ?? ""} />
+        <Input name="to" type="date" label="To (Manila)" defaultValue={filters.to ?? ""} />
         <div className="flex gap-2">
           <Button type="submit" icon={<Search aria-hidden className="size-4" />}>
             Apply

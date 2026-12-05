@@ -44,7 +44,7 @@ export function KpiCards({ kpis }: { kpis: DashboardKpis }) {
       <Card
         label="Orders today"
         value={String(kpis.ordersToday)}
-        hint="Since 00:00 UTC"
+        hint="Since 00:00 Manila time"
         icon={<ReceiptText className="size-5" />}
       />
       <Card

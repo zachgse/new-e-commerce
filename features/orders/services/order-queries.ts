@@ -220,6 +220,35 @@ export async function listOrders(
   );
 }
 
+/** Filters for the admin assistant's order lookup (read-only; one page, no paging). */
+export type OrderLookupFilters = {
+  orderNumber?: string;
+  /** Matches order number, contact email or shipping name. */
+  q?: string;
+  status?: OrderStatus;
+  paymentStatus?: PaymentStatus;
+  paymentMethod?: PaymentMethod;
+  /** Inclusive Asia/Manila days, YYYY-MM-DD. */
+  from?: string;
+  to?: string;
+};
+
+/** Newest-first order lookup, capped at 50 rows. Admin only. */
+export async function lookupOrdersAdmin(
+  db: Database,
+  admin: OrderViewer & { status?: string },
+  filters: OrderLookupFilters,
+  limit = 20,
+): Promise<{ items: AdminOrderRowDto[]; total: number }> {
+  assertAdminActor(admin);
+  const n = Math.min(50, Math.max(1, Math.floor(limit)));
+  const { rows, total } = await listOrdersAdmin(db, filters, n, 0);
+  return {
+    items: rows.map((r) => ({ ...toSummary(r), contactEmail: r.contactEmail, shippingName: r.shippingName })),
+    total,
+  };
+}
+
 export async function getOrderStats(
   db: Database,
   admin: OrderViewer & { status?: string },

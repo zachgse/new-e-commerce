@@ -207,7 +207,7 @@ describe("listOrders admin (ORD-14)", () => {
       contactEmail: "bob@example.com",
       shippingName: "Bob Jones",
       status: "cancelled",
-      createdAt: new Date("2024-03-12T23:59:59Z"),
+      createdAt: new Date("2024-03-12T15:59:59Z"), // 23:59:59 Manila on 03-12
     });
     return { adm, o1, o2, o3 };
   }
@@ -248,13 +248,33 @@ describe("listOrders admin (ORD-14)", () => {
     expect((await listOrders(asDb(db), v, { q: "_" })).total).toBe(0);
   });
 
-  it("date range is inclusive of both days (UTC)", async () => {
+  it("date range is inclusive of both days (Asia/Manila)", async () => {
     const { adm, o2, o3 } = await seed();
     const v = adminViewer(adm.id);
     const r = await listOrders(asDb(db), v, { from: "2024-03-10", to: "2024-03-12" });
     expect(r.items.map((o) => o.id).sort()).toEqual([o2.id, o3.id].sort());
     expect((await listOrders(asDb(db), v, { from: "2024-03-11", to: "2024-03-11" })).total).toBe(0);
     expect((await listOrders(asDb(db), v, { to: "2024-03-10" })).items.map((o) => o.id)).toEqual([o2.id]);
+  });
+
+  it("date boundaries are Manila midnights (UTC+8): 15:59:59Z in, 16:00:00Z out / next day", async () => {
+    const adm = await insertUser(db, { role: "admin" });
+    const c = await insertUser(db);
+    const at = (iso: string) => insertOrder(db, c.id, { createdAt: new Date(iso) });
+    const lastIn = await at("2024-03-12T15:59:59Z"); // Manila 03-12 23:59:59
+    const nextDay = await at("2024-03-12T16:00:00Z"); // Manila 03-13 00:00:00
+    const prevDayEnd = await at("2024-03-09T16:00:00Z"); // Manila 03-10 00:00:00
+    const beforeFrom = await at("2024-03-09T15:59:59Z"); // Manila 03-09 23:59:59
+    const v = adminViewer(adm.id);
+    const ids = async (f: { from?: string; to?: string }) =>
+      (await listOrders(asDb(db), v, f)).items.map((o) => o.id).sort();
+
+    expect(await ids({ from: "2024-03-10", to: "2024-03-12" })).toEqual([lastIn.id, prevDayEnd.id].sort());
+    expect(await ids({ to: "2024-03-12" })).toContain(lastIn.id);
+    expect(await ids({ to: "2024-03-12" })).not.toContain(nextDay.id);
+    expect(await ids({ from: "2024-03-10", to: "2024-03-10" })).toEqual([prevDayEnd.id]);
+    expect(await ids({ from: "2024-03-10" })).not.toContain(beforeFrom.id);
+    expect(await ids({ from: "2024-03-13", to: "2024-03-13" })).toEqual([nextDay.id]);
   });
 
   it("invalid filters are rejected by validation; a junk page falls back to 1", async () => {

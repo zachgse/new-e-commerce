@@ -25,7 +25,7 @@ import {
   type OrderStatusHistory,
   type Product,
 } from "@/lib/db/schema";
-import type { OrderStatus, PaymentStatus } from "@/lib/domain/constants";
+import { STORE_TIME_ZONE, type OrderStatus, type PaymentMethod, type PaymentStatus } from "@/lib/domain/constants";
 import { escapeLike } from "@/lib/utils/sql";
 
 // ---------------------------------------------------------------- products
@@ -283,9 +283,12 @@ export type AdminOrderFilters = {
   status?: OrderStatus;
   paymentStatus?: PaymentStatus;
   q?: string;
-  /** Inclusive start day, YYYY-MM-DD (UTC). */
+  paymentMethod?: PaymentMethod;
+  /** Exact order number (case-insensitive), e.g. PB-000123. */
+  orderNumber?: string;
+  /** Inclusive start day, YYYY-MM-DD (Asia/Manila). */
   from?: string;
-  /** Inclusive end day, YYYY-MM-DD (UTC). */
+  /** Inclusive end day, YYYY-MM-DD (Asia/Manila). */
   to?: string;
 };
 
@@ -299,6 +302,8 @@ export async function listOrdersAdmin(
   const conds: SQL[] = [];
   if (filters.status) conds.push(eq(orders.status, filters.status));
   if (filters.paymentStatus) conds.push(eq(orders.paymentStatus, filters.paymentStatus));
+  if (filters.paymentMethod) conds.push(eq(orders.paymentMethod, filters.paymentMethod));
+  if (filters.orderNumber) conds.push(eq(orders.orderNumber, filters.orderNumber.toUpperCase()));
   if (filters.q) {
     const like = `%${escapeLike(filters.q)}%`;
     const c = or(
@@ -309,11 +314,11 @@ export async function listOrdersAdmin(
     if (c) conds.push(c);
   }
   if (filters.from) {
-    conds.push(gte(orders.createdAt, sql`(${filters.from}::date)::timestamp at time zone 'UTC'`));
+    conds.push(gte(orders.createdAt, sql`(${filters.from}::date)::timestamp at time zone ${STORE_TIME_ZONE}::text`));
   }
   if (filters.to) {
     conds.push(
-      lt(orders.createdAt, sql`((${filters.to}::date + 1)::timestamp) at time zone 'UTC'`),
+      lt(orders.createdAt, sql`((${filters.to}::date + 1)::timestamp) at time zone ${STORE_TIME_ZONE}::text`),
     );
   }
   const where = conds.length > 0 ? and(...conds) : undefined;
@@ -353,12 +358,12 @@ export async function getOrderStatsRow(db: DbOrTx): Promise<{
     .select({ status: orders.status, n: sql<number>`count(*)::int` })
     .from(orders)
     .groupBy(orders.status);
-  // Dates computed in SQL, UTC. date_trunc('week') starts on Monday.
+  // Dates computed in SQL, Asia/Manila days. date_trunc('week') starts on Monday.
   const [agg] = await db
     .select({
       revenue: sql<string>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.paymentStatus} = 'paid' and ${orders.status} <> 'cancelled'), 0)::text`,
-      today: sql<number>`(count(*) filter (where ${orders.createdAt} >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')))::int`,
-      week: sql<number>`(count(*) filter (where ${orders.createdAt} >= (date_trunc('week', now() at time zone 'UTC') at time zone 'UTC')))::int`,
+      today: sql<number>`(count(*) filter (where ${orders.createdAt} >= (date_trunc('day', now() at time zone ${STORE_TIME_ZONE}::text) at time zone ${STORE_TIME_ZONE}::text)))::int`,
+      week: sql<number>`(count(*) filter (where ${orders.createdAt} >= (date_trunc('week', now() at time zone ${STORE_TIME_ZONE}::text) at time zone ${STORE_TIME_ZONE}::text)))::int`,
     })
     .from(orders);
   return {

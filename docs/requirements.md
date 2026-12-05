@@ -381,6 +381,29 @@ a trusted payment process or an authorized administrative action.
                           once.                   
   -----------------------------------------------------------------------
 
+### 3.6 Admin Assistant
+
+Added 2026-12-05 (decision D14). Approved scope: these bounded reports are
+not "advanced analytics" (§8).
+
+| ID | Requirement | Priority | Phase |
+|---|---|---|---|
+| AI-01 | The admin assistant endpoint must authenticate and authorize an active admin on every request, and must be separate from the public shopping assistant endpoint. | Must | 1 |
+| AI-02 | The assistant panel must be available on every admin page and hidden when the AI provider is not configured. | Must | 1 |
+| AI-03 | The endpoint must be rate limited per admin user, validate and size-limit its input, and cap tool rounds and output length. | Must | 1 |
+| AI-04 | Reports must come from a fixed set of server-defined tools (sales by date range, top products, low stock, orders by status and payment method, order lookup). The model must not run arbitrary queries. | Must | 1 |
+| AI-05 | Tables and CSV exports must be built from tool results, not from text the model generates. | Must | 1 |
+| AI-06 | Customer email, phone and address must never be sent to the AI provider. | Must | 1 |
+| AI-07 | Date-based reports, the dashboard KPIs and the daily sales chart must use Asia/Manila day boundaries. | Must | 1 |
+| AI-08 | The assistant must never change data without an explicit admin confirmation of a server-stored proposal. | Must | 2 |
+| AI-09 | A proposal must be confirmable only by the admin who created it, within 10 minutes, and only once. | Must | 2 |
+| AI-10 | Confirmed changes must run through the same services and rules as the admin forms (validation, status transitions, stock rules, cache invalidation). | Must | 2 |
+| AI-11 | Each proposal row must record the value it expects to find; a row whose data changed since the proposal must be refused, not applied. | Must | 2 |
+| AI-12 | Allowed writes: categories (create, edit, change status); products (create as inactive, edit price, stock, category, description, change status); orders (change status, cancel, payment status for COD orders only). User roles and status, Stripe payment status and images must not be writable. | Must | 2 |
+| AI-13 | Batch proposals must allow at most 50 rows. The admin may exclude rows before confirming, and each row is applied independently with a per-row result. | Must | 2 |
+| AI-14 | When a reference matches more than one record, the assistant must ask the admin to choose and must not guess. | Must | 2 |
+| AI-15 | Every proposal, its confirmation and per-row results must be recorded in an audit table. | Must | 2 |
+
 ## 4. Core Workflows
 
 ### 4.1 Administrator creates a product

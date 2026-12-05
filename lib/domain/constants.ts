@@ -1,6 +1,13 @@
 // Single source of truth for status/enum-like values (docs/decisions.md D4, D8).
 // Pure module: shared by server and client code. Schema CHECKs reference these.
 
+/**
+ * The store's business time zone (decisions.md D14). Day boundaries for the
+ * dashboard KPIs, the daily sales chart, the admin date filters and the admin
+ * assistant reports all use it. Timestamps stay in UTC in the database.
+ */
+export const STORE_TIME_ZONE = "Asia/Manila";
+
 export const ORDER_STATUSES = [
   "pending",
   "processing",

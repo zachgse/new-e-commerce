@@ -11,7 +11,7 @@ function dayLabel(date: string): string {
 }
 
 /**
- * Paid revenue per UTC day as a plain SVG bar chart. The chart is a labelled
+ * Paid revenue per Manila day as a plain SVG bar chart. The chart is a labelled
  * image; the same numbers are available as a table (details) for screen
  * readers and keyboard users.
  */
@@ -27,7 +27,7 @@ export function SalesChart({ points }: { points: DailySalesPoint[] }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-ink-muted">
-        {total === 0 ? "No paid sales in this period." : `${formatPHP(total)} in paid sales (UTC days).`}
+        {total === 0 ? "No paid sales in this period." : `${formatPHP(total)} in paid sales (Manila days).`}
       </p>
       <svg
         viewBox={`0 0 ${W} ${H}`}
@@ -75,7 +75,7 @@ export function SalesChart({ points }: { points: DailySalesPoint[] }) {
             <caption className="sr-only">Paid sales per day, last {points.length} days</caption>
             <thead className="bg-brand-50 text-xs tracking-wide text-ink-muted uppercase">
               <tr>
-                <th scope="col" className="px-3 py-2 font-medium">Day (UTC)</th>
+                <th scope="col" className="px-3 py-2 font-medium">Day (Manila)</th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">Orders</th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">Revenue</th>
               </tr>
