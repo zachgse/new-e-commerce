@@ -38,6 +38,7 @@ export function AssistantWidget() {
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // Hydrate after mount so server and first client render match.
@@ -97,6 +98,19 @@ export function AssistantWidget() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open, close]);
+
+  // Close on a click/tap outside the panel. The toggle button handles its own clicks.
+  // Focus stays where the user clicked instead of jumping back to the toggle.
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (panelRef.current?.contains(target) || toggleRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
 
   const request = useCallback(async (history: AssistantMessage[]) => {
     setStreaming(true);
@@ -193,19 +207,20 @@ export function AssistantWidget() {
     <>
       {open && (
         <section
+          ref={panelRef}
           id={PANEL_ID}
           role="dialog"
           aria-label="Pasabuy Assistant"
-          className="fixed inset-x-3 bottom-20 z-40 flex h-[min(32rem,calc(100dvh-7rem))] flex-col overflow-hidden rounded-lg border border-brand-200 bg-white shadow-xl sm:inset-x-auto sm:right-5 sm:w-88"
+          className="fixed inset-x-3 bottom-20 z-40 flex h-[min(32rem,calc(100dvh-7rem))] flex-col overflow-hidden rounded-lg border border-accent-200 bg-white shadow-xl sm:inset-x-auto sm:right-5 sm:w-88"
         >
-          <header className="flex items-center justify-between gap-2 bg-brand px-4 py-3 text-white">
+          <header className="flex items-center justify-between gap-2 bg-accent px-4 py-3 text-white">
             <h2 className="text-sm font-semibold">Pasabuy Assistant</h2>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={clearChat}
                 disabled={messages.length === 0 && !error}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Eraser aria-hidden className="size-3.5" />
                 Clear chat
@@ -214,7 +229,7 @@ export function AssistantWidget() {
                 type="button"
                 onClick={close}
                 aria-label="Close assistant"
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md hover:bg-brand-hover"
+                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md hover:bg-accent-hover"
               >
                 <X aria-hidden className="size-4" />
               </button>
@@ -231,7 +246,7 @@ export function AssistantWidget() {
             </div>
             {messages.length === 0 && !error && (
               <div className="flex flex-col gap-3 text-sm">
-                <p className="rounded-lg bg-brand-50 px-3 py-2 text-black">
+                <p className="rounded-lg border border-accent-200 bg-accent-50 px-3 py-2 text-black">
                   Hi! I can help you find products and answer questions about checkout and
                   orders. What are you looking for?
                 </p>
@@ -241,7 +256,7 @@ export function AssistantWidget() {
                       key={s}
                       type="button"
                       onClick={() => send(s)}
-                      className="cursor-pointer rounded-full border border-brand-200 px-3 py-1 text-xs text-brand hover:bg-brand-50"
+                      className="cursor-pointer rounded-full border border-accent-200 px-3 py-1 text-xs text-accent hover:bg-accent-50"
                     >
                       {s}
                     </button>
@@ -256,8 +271,8 @@ export function AssistantWidget() {
                 className={cn(
                   "max-w-[85%] rounded-lg px-3 py-2 text-sm",
                   m.role === "user"
-                    ? "self-end bg-brand text-white"
-                    : "self-start bg-brand-50 text-black",
+                    ? "self-end bg-accent text-white"
+                    : "self-start border border-accent-200 bg-accent-50 text-black",
                 )}
               >
                 <MessageText text={m.text} />
@@ -265,7 +280,7 @@ export function AssistantWidget() {
             ))}
 
             {waiting && (
-              <div className="self-start rounded-lg bg-brand-50 px-3 py-2 text-brand">
+              <div className="self-start rounded-lg border border-accent-200 bg-accent-50 px-3 py-2 text-accent">
                 <Spinner label="Assistant is typing" />
               </div>
             )}
@@ -285,7 +300,7 @@ export function AssistantWidget() {
             )}
           </div>
 
-          <form onSubmit={onSubmit} className="flex items-end gap-2 border-t border-brand-100 p-3">
+          <form onSubmit={onSubmit} className="flex items-end gap-2 border-t border-accent-100 p-3">
             <label htmlFor="assistant-input" className="sr-only">
               Message the assistant
             </label>
@@ -299,13 +314,14 @@ export function AssistantWidget() {
               rows={1}
               maxLength={MAX_LEN}
               placeholder="Ask about products or orders"
-              className="max-h-28 min-h-10 flex-1 resize-none rounded-md border border-brand-200 px-3 py-2 text-sm text-black placeholder:text-black/50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="max-h-28 min-h-10 flex-1 resize-none rounded-md border border-accent-200 px-3 py-2 text-sm text-black placeholder:text-black/50 disabled:cursor-not-allowed disabled:opacity-50"
             />
             <Button
               type="submit"
               size="icon"
               aria-label="Send message"
               disabled={streaming || !input.trim()}
+              className="bg-accent! hover:bg-accent-hover! active:bg-accent-active!"
               icon={<Send aria-hidden className="size-4" />}
             />
           </form>

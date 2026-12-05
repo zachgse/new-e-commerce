@@ -26,10 +26,13 @@
   --color-danger: #b91c1c;
   --color-danger-hover: #991b1b;
 
-  /* Accent: complements the brand brown; used for the floating assistant button. */
+  /* Accent: complements the brand brown; used for the shopping assistant (button + panel). */
   --color-accent: #0f766e;
   --color-accent-hover: #115e59;
   --color-accent-active: #134e4a;
+  --color-accent-50: #f0fdfa;
+  --color-accent-100: #ccfbf1;
+  --color-accent-200: #99f6e4;
 
   --header-h: 4rem;
 
