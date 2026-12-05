@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { assistantTone, useBackdropTone } from "@/components/ui/use-backdrop-tone";
 import { cn } from "@/lib/utils/cn";
 import { MAX_MODEL_TEXT_LENGTH, MAX_TEXT_LENGTH } from "@/features/assistant/schemas";
 import {
@@ -115,6 +116,7 @@ export function AdminAssistant() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
+  const tone = useBackdropTone(toggleRef, { ignoreSelector: `#${PANEL_ID}`, recheckKey: open });
   const abortRef = useRef<AbortController | null>(null);
 
   // Hydrate after mount so server and first client render match.
@@ -341,16 +343,20 @@ export function AdminAssistant() {
           id={PANEL_ID}
           role="dialog"
           aria-label="Admin assistant"
-          className="fixed inset-x-3 bottom-20 z-40 flex h-[min(36rem,calc(100dvh-7rem))] flex-col overflow-hidden rounded-lg border border-line bg-white shadow-xl sm:inset-x-auto sm:right-5 sm:w-[34rem]"
+          data-tone={tone}
+          className={cn(
+            assistantTone.panelRoot,
+            "fixed inset-x-3 bottom-20 z-40 flex h-[min(36rem,calc(100dvh-7rem))] flex-col overflow-hidden rounded-lg border border-line bg-white shadow-xl sm:inset-x-auto sm:right-5 sm:w-[34rem]",
+          )}
         >
-          <header className="flex items-center justify-between gap-2 bg-brand px-4 py-3 text-white">
+          <header className={cn(assistantTone.header, "flex items-center justify-between gap-2 px-4 py-3")}>
             <h2 className="text-sm font-semibold">Admin assistant</h2>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={clearChat}
                 disabled={messages.length === 0 && !error}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className={cn(assistantTone.headerButton, "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50")}
               >
                 <Eraser aria-hidden className="size-3.5" />
                 Clear chat
@@ -359,7 +365,7 @@ export function AdminAssistant() {
                 type="button"
                 onClick={close}
                 aria-label="Close assistant"
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md hover:bg-brand-hover"
+                className={cn(assistantTone.headerButton, "inline-flex size-7 cursor-pointer items-center justify-center rounded-md")}
               >
                 <X aria-hidden className="size-4" />
               </button>
@@ -398,7 +404,7 @@ export function AdminAssistant() {
                 className={cn(
                   "flex flex-col gap-2 rounded-lg px-3 py-2 text-sm",
                   m.role === "user"
-                    ? "max-w-[85%] self-end bg-brand text-white"
+                    ? `max-w-[85%] self-end ${assistantTone.userBubble}`
                     : "w-full self-start border border-line bg-brand-50 text-black",
                 )}
               >
@@ -454,6 +460,7 @@ export function AdminAssistant() {
               size="icon"
               aria-label="Send message"
               disabled={streaming || confirming || !input.trim()}
+              className={assistantTone.solidButton}
               icon={<Send aria-hidden className="size-4" />}
             />
           </form>
@@ -467,7 +474,8 @@ export function AdminAssistant() {
         aria-label={open ? "Close admin assistant" : "Open admin assistant"}
         aria-expanded={open}
         aria-controls={PANEL_ID}
-        className="fixed right-5 bottom-5 z-40 inline-flex size-14 cursor-pointer items-center justify-center rounded-full bg-brand text-white shadow-xl transition-colors select-none hover:bg-brand-hover active:bg-brand-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+        data-tone={tone}
+        className={assistantTone.toggle}
       >
         {open ? <X aria-hidden className="size-6" /> : <Sparkles aria-hidden className="size-6" />}
       </button>

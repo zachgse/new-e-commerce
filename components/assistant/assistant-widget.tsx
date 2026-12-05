@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { assistantTone, useBackdropTone } from "@/components/ui/use-backdrop-tone";
 import { cn } from "@/lib/utils/cn";
 import {
   MAX_MODEL_TEXT_LENGTH,
@@ -47,6 +48,7 @@ function AssistantWidgetPanel() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
+  const tone = useBackdropTone(toggleRef, { ignoreSelector: `#${PANEL_ID}`, recheckKey: open });
   const abortRef = useRef<AbortController | null>(null);
 
   // Hydrate after mount so server and first client render match.
@@ -219,16 +221,20 @@ function AssistantWidgetPanel() {
           id={PANEL_ID}
           role="dialog"
           aria-label="Pasabuy Assistant"
-          className="fixed inset-x-3 bottom-20 z-40 flex h-[min(32rem,calc(100dvh-7rem))] flex-col overflow-hidden rounded-lg border border-accent-200 bg-white shadow-xl sm:inset-x-auto sm:right-5 sm:w-88"
+          data-tone={tone}
+          className={cn(
+            assistantTone.panelRoot,
+            "fixed inset-x-3 bottom-20 z-40 flex h-[min(32rem,calc(100dvh-7rem))] flex-col overflow-hidden rounded-lg border border-brand-200 bg-white shadow-xl sm:inset-x-auto sm:right-5 sm:w-88",
+          )}
         >
-          <header className="flex items-center justify-between gap-2 bg-accent px-4 py-3 text-white">
+          <header className={cn(assistantTone.header, "flex items-center justify-between gap-2 px-4 py-3")}>
             <h2 className="text-sm font-semibold">Pasabuy Assistant</h2>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={clearChat}
                 disabled={messages.length === 0 && !error}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className={cn(assistantTone.headerButton, "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50")}
               >
                 <Eraser aria-hidden className="size-3.5" />
                 Clear chat
@@ -237,7 +243,7 @@ function AssistantWidgetPanel() {
                 type="button"
                 onClick={close}
                 aria-label="Close assistant"
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md hover:bg-accent-hover"
+                className={cn(assistantTone.headerButton, "inline-flex size-7 cursor-pointer items-center justify-center rounded-md")}
               >
                 <X aria-hidden className="size-4" />
               </button>
@@ -254,7 +260,7 @@ function AssistantWidgetPanel() {
             </div>
             {messages.length === 0 && !error && (
               <div className="flex flex-col gap-3 text-sm">
-                <p className="rounded-lg border border-accent-200 bg-accent-50 px-3 py-2 text-black">
+                <p className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-black">
                   Hi! I can help you find products and answer questions about checkout and
                   orders. What are you looking for?
                 </p>
@@ -264,7 +270,7 @@ function AssistantWidgetPanel() {
                       key={s}
                       type="button"
                       onClick={() => send(s)}
-                      className="cursor-pointer rounded-full border border-accent-200 px-3 py-1 text-xs text-accent hover:bg-accent-50"
+                      className="cursor-pointer rounded-full border border-brand-200 px-3 py-1 text-xs text-brand hover:bg-brand-50"
                     >
                       {s}
                     </button>
@@ -279,8 +285,8 @@ function AssistantWidgetPanel() {
                 className={cn(
                   "max-w-[85%] rounded-lg px-3 py-2 text-sm",
                   m.role === "user"
-                    ? "self-end bg-accent text-white"
-                    : "self-start border border-accent-200 bg-accent-50 text-black",
+                    ? `self-end ${assistantTone.userBubble}`
+                    : "self-start border border-brand-200 bg-brand-50 text-black",
                 )}
               >
                 <MessageText text={m.text} />
@@ -288,7 +294,7 @@ function AssistantWidgetPanel() {
             ))}
 
             {waiting && (
-              <div className="self-start rounded-lg border border-accent-200 bg-accent-50 px-3 py-2 text-accent">
+              <div className="self-start rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-brand">
                 <Spinner label="Assistant is typing" />
               </div>
             )}
@@ -308,7 +314,7 @@ function AssistantWidgetPanel() {
             )}
           </div>
 
-          <form onSubmit={onSubmit} className="flex items-end gap-2 border-t border-accent-100 p-3">
+          <form onSubmit={onSubmit} className="flex items-end gap-2 border-t border-brand-100 p-3">
             <label htmlFor="assistant-input" className="sr-only">
               Message the assistant
             </label>
@@ -322,14 +328,14 @@ function AssistantWidgetPanel() {
               rows={1}
               maxLength={MAX_LEN}
               placeholder="Ask about products or orders"
-              className="max-h-28 min-h-10 flex-1 resize-none rounded-md border border-accent-200 px-3 py-2 text-sm text-black placeholder:text-black/50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="max-h-28 min-h-10 flex-1 resize-none rounded-md border border-brand-200 px-3 py-2 text-sm text-black placeholder:text-black/50 disabled:cursor-not-allowed disabled:opacity-50"
             />
             <Button
               type="submit"
               size="icon"
               aria-label="Send message"
               disabled={streaming || !input.trim()}
-              className="bg-accent! hover:bg-accent-hover! active:bg-accent-active!"
+              className={assistantTone.solidButton}
               icon={<Send aria-hidden className="size-4" />}
             />
           </form>
@@ -343,7 +349,8 @@ function AssistantWidgetPanel() {
         aria-label={open ? "Close assistant" : "Open assistant"}
         aria-expanded={open}
         aria-controls={PANEL_ID}
-        className="fixed right-5 bottom-5 z-40 inline-flex size-14 cursor-pointer items-center justify-center rounded-full bg-accent text-white shadow-xl transition-colors select-none hover:bg-accent-hover active:bg-accent-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        data-tone={tone}
+        className={assistantTone.toggle}
       >
         {open ? <X aria-hidden className="size-6" /> : <MessageCircle aria-hidden className="size-6" />}
       </button>

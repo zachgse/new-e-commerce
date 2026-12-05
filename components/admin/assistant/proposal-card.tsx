@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
+import { assistantTone } from "@/components/ui/use-backdrop-tone";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cancelProposalAction, confirmProposalAction } from "@/features/admin-assistant/actions";
@@ -329,6 +330,7 @@ export function ProposalCard({
             size="sm"
             onClick={() => void confirm()}
             loading={pending}
+            className={assistantTone.solidButton}
             disabled={pending || busy || expired || now === null || selected === 0}
             icon={<Check aria-hidden className="size-4" />}
           >
