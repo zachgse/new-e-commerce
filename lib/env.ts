@@ -27,6 +27,11 @@ const envSchema = z.object({
   MAYA_WEBHOOK_ALLOWED_IPS: z.preprocess(emptyToUndefined, z.string().optional()),
   /** Bearer secret for scheduled jobs (/api/cron/*). Unset = cron endpoints return 503. */
   CRON_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
+  /** Transactional email via Resend. Enabled iff RESEND_API_KEY and EMAIL_FROM are both set. */
+  RESEND_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** Sender, e.g. `Pasabuy <orders@example.com>`. */
+  EMAIL_FROM: z.preprocess(emptyToUndefined, z.string().optional()),
+  EMAIL_REPLY_TO: z.preprocess(emptyToUndefined, z.string().optional()),
   GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-flash-latest")),
 });

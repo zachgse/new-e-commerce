@@ -11,6 +11,7 @@ import {
   getPaymentProvider,
   type PaymentProvider,
 } from "@/features/payments";
+import { notifyOrderEvent } from "@/features/notifications/order-emails";
 import type { CreateOrderInput } from "../schemas";
 import {
   NO_CHANGE,
@@ -306,7 +307,7 @@ export async function finalizeMayaCheckout(
   const checkoutId = found.checkoutId;
   const subtotalCents = itemsCents;
 
-  return db.transaction(async (tx): Promise<MayaFinalizeResult> => {
+  const finalized = await db.transaction(async (tx): Promise<MayaFinalizeResult> => {
     const locked = await lockProducts(
       tx,
       payload.items.map((i) => i.id),
@@ -432,4 +433,18 @@ export async function finalizeMayaCheckout(
       orderId: order.id,
     });
   });
+  // After commit. Only the finalizer whose insert created the order reports "paid" or
+  // "sold_out" with changed set; a racing finalizer got "already_paid" and stays silent.
+  if (finalized.changed && finalized.orderId) {
+    if (finalized.outcome === "paid") {
+      await notifyOrderEvent(db, { kind: "paid", orderId: finalized.orderId });
+    } else if (finalized.outcome === "sold_out") {
+      await notifyOrderEvent(db, {
+        kind: "cancelled",
+        orderId: finalized.orderId,
+        reason: "Some items sold out before your payment was received.",
+      });
+    }
+  }
+  return finalized;
 }

@@ -26,6 +26,7 @@ import {
   getPaymentProvider,
   type PaymentProvider,
 } from "@/features/payments";
+import { notifyOrderEvent } from "@/features/notifications/order-emails";
 import { canTransitionPayment } from "../payment-transitions";
 import { COURIER_LABEL } from "../labels";
 import { AUTO_DELIVER_AFTER_DAYS, AUTO_DELIVER_BATCH_LIMIT, autoDeliverAt } from "../auto-deliver";
@@ -317,7 +318,7 @@ async function cancelInternal(
   if (actor.role !== "system" && "status" in actor && actor.status && actor.status !== "active") {
     throw new ForbiddenError("This account has been deactivated.");
   }
-  return db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
     if (!order) throw new NotFoundError();
 
@@ -372,6 +373,11 @@ async function cancelInternal(
     });
     return { orderId, status: "cancelled" as const, changed: true, stockRestored };
   });
+  // After commit, and only for the call that actually cancelled (idempotent repeats stay silent).
+  if (outcome && outcome.changed) {
+    await notifyOrderEvent(db, { kind: "cancelled", orderId, reason: options.reason?.trim() || undefined });
+  }
+  return outcome;
 }
 
 function defaultCancelNote(actor: OrderActor): string {
@@ -425,7 +431,7 @@ export async function updateOrderStatus(
     if (!r) throw new ConflictError();
     return { orderId, status: "cancelled", changed: r.changed, stockRestored: r.stockRestored };
   }
-  return db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
     if (!order) throw new NotFoundError();
     assertExpected(order, options.expected);
@@ -475,6 +481,8 @@ export async function updateOrderStatus(
     });
     return { orderId, status: to, changed: true, stockRestored: false };
   });
+  if (outcome.changed && to === "shipped") await notifyOrderEvent(db, { kind: "shipped", orderId });
+  return outcome;
 }
 
 export async function updatePaymentStatus(
@@ -485,7 +493,10 @@ export async function updatePaymentStatus(
   options: { expected?: ExpectedOrderState; audit?: AuditContext } = {},
 ): Promise<{ orderId: string; paymentStatus: PaymentStatus; changed: boolean }> {
   assertAdminActor(actor);
-  return db.transaction(async (tx) => {
+  // No invoice for an order that is already cancelled (it gets a refund, not an invoice).
+  let sendInvoice = false;
+  const outcome = await db.transaction(async (tx) => {
+    sendInvoice = false;
     const order = await lockOrder(tx, orderId);
     if (!order) throw new NotFoundError();
     assertExpected(order, options.expected);
@@ -518,8 +529,11 @@ export async function updatePaymentStatus(
       changes,
       audit: options.audit,
     });
+    sendInvoice = to === "paid" && order.status !== "cancelled";
     return { orderId, paymentStatus: to, changed: true };
   });
+  if (outcome.changed && sendInvoice) await notifyOrderEvent(db, { kind: "paid", orderId });
+  return outcome;
 }
 
 // ------------------------------------------------------------- Maya payments
@@ -542,7 +556,9 @@ export async function markOrderPaidByMaya(
   db: Database,
   event: { orderId: string; amountCents: number; currency: string; paidCount?: number },
 ): Promise<MayaPaidResult> {
-  return db.transaction(async (tx) => {
+  let sendInvoice = false;
+  const result = await db.transaction(async (tx): Promise<MayaPaidResult> => {
+    sendInvoice = false;
     const order = await lockOrder(tx, event.orderId);
     if (!order || !isMayaOrder(order)) return "ignored";
     if (order.paymentStatus !== "unpaid" && order.paymentStatus !== "failed") {
@@ -570,8 +586,15 @@ export async function markOrderPaidByMaya(
       changedBy: null,
     });
     await addDuplicatePaymentNote(tx, order, event.paidCount ?? 1);
+    // A payment landing on an already-cancelled order is a refund case, not an invoice.
+    sendInvoice = order.status !== "cancelled";
     return "paid";
   });
+  // Only the call that flipped unpaid -> paid sends; a duplicate webhook sees "already_paid".
+  if (result === "paid" && sendInvoice) {
+    await notifyOrderEvent(db, { kind: "paid", orderId: event.orderId });
+  }
+  return result;
 }
 
 /**
