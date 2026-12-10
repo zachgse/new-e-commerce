@@ -222,7 +222,8 @@ export const orders = pgTable(
       .default("unpaid"),
     paymentMethod: varchar("payment_method", { length: 20 }).notNull(),
     mayaCheckoutId: text("maya_checkout_id"),
-    // Hosted payment URL; Maya has no "get checkout" API, so we keep it for "Pay now".
+    // Hosted payment URL, kept for "Pay now" on legacy unpaid Maya orders (created
+    // before 2026-12-10). New Maya orders are created only after payment, so they never use it.
     mayaCheckoutUrl: text("maya_checkout_url"),
     subtotal: money("subtotal").notNull(),
     shippingFee: money("shipping_fee").notNull().default("0"),
