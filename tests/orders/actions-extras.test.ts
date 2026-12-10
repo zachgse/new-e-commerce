@@ -6,11 +6,12 @@ import { createTestDb } from "@/lib/db/testing";
 import { orders, products } from "@/lib/db/schema";
 import { setMayaCheckout } from "@/features/orders/repositories/order-repository";
 import { createOrder, cancelOrder } from "@/features/orders/services/order-service";
+import { verifyCheckoutMetadata } from "@/features/orders/services/maya-checkout";
 import { getPayableMayaOrder, quoteCart } from "@/features/orders/services/order-queries";
 import { resetRateLimits } from "@/lib/rate-limit";
 import { ConflictError, NotFoundError } from "@/lib/errors";
 import { insertProduct, insertUser, truncateAll, type TestDb } from "../helpers/db";
-import { asDb, orderInput, rejection } from "../helpers/orders";
+import { asDb, counts, orderInput, rejection } from "../helpers/orders";
 
 const h = vi.hoisted(() => ({
   db: undefined as unknown,
@@ -22,6 +23,7 @@ const h = vi.hoisted(() => ({
     createCheckoutSession: ReturnType<typeof vi.fn>;
     getPaymentState: ReturnType<typeof vi.fn>;
     getPaymentReference: ReturnType<typeof vi.fn>;
+    getCheckout: ReturnType<typeof vi.fn>;
   },
 }));
 
@@ -34,7 +36,7 @@ vi.mock("next/headers", () => ({
   headers: async () => new Headers({ "x-forwarded-for": h.ip }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), updateTag: vi.fn(), revalidateTag: vi.fn() }));
-vi.mock("@/lib/env", () => ({ getEnv: () => ({ SHIPPING_FLAT_FEE: "0" }) }));
+vi.mock("@/lib/env", () => ({ getEnv: () => ({ SHIPPING_FLAT_FEE: "0", BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-1234" }) }));
 vi.mock("@/features/payments", () => ({ getPaymentProvider: () => h.provider, PAYMENT_CURRENCY: "PHP" }));
 vi.mock("@/lib/auth/session", () => ({
   requireUser: async () => {
@@ -278,6 +280,7 @@ function provider(state: unknown) {
     createCheckoutSession: vi.fn(),
     getPaymentState: vi.fn(async () => state),
     getPaymentReference: vi.fn(),
+    getCheckout: vi.fn(async (): Promise<unknown> => null),
   };
 }
 
@@ -436,7 +439,14 @@ describe("syncMayaPaymentAction (return-path reconciliation)", () => {
     const res = await syncMayaPaymentAction({ orderId: order.id });
     expect(res).toEqual({
       ok: true,
-      data: { orderId: order.id, outcome: "paid", changed: true, paymentStatus: "paid", orderStatus: "processing" },
+      data: {
+        orderId: order.id,
+        outcome: "paid",
+        changed: true,
+        exists: true,
+        paymentStatus: "paid",
+        orderStatus: "processing",
+      },
     });
   });
 
@@ -478,11 +488,27 @@ describe("syncMayaPaymentAction (return-path reconciliation)", () => {
     expect((await db.select().from(orders).where(eq(orders.id, order.id)))[0].paymentStatus).toBe("unpaid");
   });
 
-  it("an unknown order is NOT_FOUND; an invalid id is a validation error", async () => {
+  it("an unknown reference not yet paid reports exists:false with null statuses; an invalid id is a validation error", async () => {
     h.userId = (await insertUser(db)).id;
     h.provider = provider({ status: "open" });
-    expect(await syncMayaPaymentAction({ orderId: UNKNOWN })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    expect(await syncMayaPaymentAction({ orderId: UNKNOWN })).toEqual({
+      ok: true,
+      data: { orderId: UNKNOWN, outcome: "open", changed: false, exists: false, paymentStatus: null, orderStatus: null },
+    });
     expect(await syncMayaPaymentAction({ orderId: "nope" })).toMatchObject({ ok: false, code: "VALIDATION" });
+    expect(await db.select().from(orders)).toHaveLength(0);
+  });
+
+  it("a paid but forged checkout creates nothing and reveals no order", async () => {
+    h.userId = (await insertUser(db)).id;
+    const prov = provider({ status: "paid", amountCents: 2500, currency: "PHP", paymentId: "co_f" });
+    prov.getCheckout.mockResolvedValue({ checkoutId: "co_f", referenceNumber: UNKNOWN, metadata: { v: 1, p: {}, sig: "0".repeat(64) }, createdAt: null });
+    h.provider = prov;
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await syncMayaPaymentAction({ orderId: UNKNOWN });
+    spy.mockRestore();
+    expect(res).toMatchObject({ ok: true, data: { outcome: "invalid", exists: false, paymentStatus: null, orderStatus: null } });
+    expect(await db.select().from(orders)).toHaveLength(0);
   });
 
   it("a COD order is ignored (nothing changes, Maya not asked)", async () => {
@@ -496,6 +522,22 @@ describe("syncMayaPaymentAction (return-path reconciliation)", () => {
     expect(h.provider.getPaymentState).not.toHaveBeenCalled();
   });
 
+  it("is rate limited per IP (61st call in a minute, across users and references) before any provider call", async () => {
+    h.provider = provider({ status: "open" });
+    for (let i = 0; i < 60; i++) {
+      h.userId = (await insertUser(db)).id;
+      expect(await syncMayaPaymentAction({ orderId: crypto.randomUUID() })).toMatchObject({ ok: true });
+    }
+    const calls = h.provider.getPaymentState.mock.calls.length;
+    expect(calls).toBe(60);
+    h.userId = (await insertUser(db)).id;
+    expect(await syncMayaPaymentAction({ orderId: crypto.randomUUID() })).toMatchObject({ ok: false, code: "RATE_LIMITED" });
+    expect(h.provider.getPaymentState).toHaveBeenCalledTimes(60);
+    // A different IP is unaffected.
+    h.ip = "9.9.9.9";
+    expect(await syncMayaPaymentAction({ orderId: crypto.randomUUID() })).toMatchObject({ ok: true });
+  });
+
   it("is rate limited per user and order (21st call in a minute)", async () => {
     const { user, order } = await mayaOrder();
     h.userId = user.id;
@@ -507,54 +549,79 @@ describe("syncMayaPaymentAction (return-path reconciliation)", () => {
   });
 });
 
-describe("placeOrderAction with Maya (ORD-11, ORD-13, INV-02)", () => {
+describe("placeOrderAction with Maya: checkout-first, no writes (ORD-11, ORD-13, INV-02)", () => {
   async function input(qty = 2) {
     const p = await insertProduct(db, { amount: "25.00", stock: 10 });
     return { p, body: orderInput([{ productId: p.id, quantity: qty }], { paymentMethod: "maya" }) };
   }
   const stockOfProduct = async (id: string) => (await db.select().from(products).where(eq(products.id, id)))[0].stock;
-
-  it("returns the provider's redirectUrl and stores the checkout id and url; order stays unpaid", async () => {
-    h.userId = (await insertUser(db)).id;
+  const rowCounts = () => counts(db);
+  function okProvider() {
     const prov = provider(null);
     prov.createCheckoutSession.mockResolvedValue({ checkoutId: "co_new", url: "https://pay.example/co_new" });
-    h.provider = prov;
+    return prov;
+  }
+
+  it("returns only { redirectUrl } and writes NO order, items or history; stock is untouched", async () => {
+    h.userId = (await insertUser(db)).id;
+    h.provider = okProvider();
     const { p, body } = await input();
+    const before = await rowCounts();
     const res = await placeOrderAction(body);
-    expect(res).toMatchObject({ ok: true, data: { redirectUrl: "https://pay.example/co_new" } });
-    const orderId = res.ok ? res.data.orderId : "";
-    const [row] = await db.select().from(orders).where(eq(orders.id, orderId));
-    expect(row).toMatchObject({
-      paymentMethod: "maya",
-      mayaCheckoutId: "co_new",
-      mayaCheckoutUrl: "https://pay.example/co_new",
-      paymentStatus: "unpaid",
-      status: "pending",
-    });
-    expect(await stockOfProduct(p.id)).toBe(8);
-    // The checkout is built from the saved order (server prices), never from client input.
-    expect(prov.createCheckoutSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: orderId,
-        shippingFeeCents: 0,
-        items: [expect.objectContaining({ unitPriceCents: 2500, quantity: 2 })],
-      }),
-    );
+    expect(res).toEqual({ ok: true, data: { redirectUrl: "https://pay.example/co_new" } });
+    expect(await rowCounts()).toEqual(before);
+    expect(before).toEqual({ orders: 0, items: 0, history: 0 });
+    expect(await stockOfProduct(p.id)).toBe(10);
   });
 
-  it("ignores a tampered client price (server price 25.00 is used)", async () => {
+  it("signed metadata carries SERVER prices, ignoring tampered client price fields", async () => {
     h.userId = (await insertUser(db)).id;
-    const prov = provider(null);
-    prov.createCheckoutSession.mockResolvedValue({ checkoutId: "co_t", url: "https://pay.example/co_t" });
+    const prov = okProvider();
     h.provider = prov;
-    const { body } = await input();
+    const { p, body } = await input();
     const tampered = { ...body, items: body.items.map((i) => ({ ...i, unitPriceCents: 1, price: 0.01 })) };
     await placeOrderAction(tampered);
     const arg = prov.createCheckoutSession.mock.calls[0][0];
     expect(arg.items[0].unitPriceCents).toBe(2500);
+    expect(arg.shippingFeeCents).toBe(0);
+    const payload = verifyCheckoutMetadata(arg.metadata);
+    expect(payload).not.toBeNull();
+    expect(payload).toMatchObject({
+      ref: arg.id,
+      uid: h.userId,
+      items: [{ id: p.id, qty: 2, cents: 2500 }],
+      fee: 0,
+      total: 5000,
+      pm: "maya",
+    });
+    expect(arg.redirectPaths.success).toBe(`/checkout/success?order=${arg.id}`);
   });
 
-  it("if the provider throws, the order is cancelled and stock restored; the caller gets a safe CONFLICT", async () => {
+  it("an unavailable product gives the same field error as createOrder and writes nothing", async () => {
+    h.userId = (await insertUser(db)).id;
+    const prov = okProvider();
+    h.provider = prov;
+    const { p, body } = await input();
+    await db.update(products).set({ status: "archived" }).where(eq(products.id, p.id));
+    const res = await placeOrderAction(body);
+    expect(res).toMatchObject({ ok: false, code: "VALIDATION", fieldErrors: { [`items.${p.id}`]: "unavailable" } });
+    expect(prov.createCheckoutSession).not.toHaveBeenCalled();
+    expect(await rowCounts()).toEqual({ orders: 0, items: 0, history: 0 });
+  });
+
+  it("insufficient stock gives the same 'stock:N' field error as createOrder and writes nothing", async () => {
+    h.userId = (await insertUser(db)).id;
+    const prov = okProvider();
+    h.provider = prov;
+    const { p, body } = await input(11);
+    const res = await placeOrderAction(body);
+    expect(res).toMatchObject({ ok: false, code: "VALIDATION", fieldErrors: { [`items.${p.id}`]: "stock:10" } });
+    expect(prov.createCheckoutSession).not.toHaveBeenCalled();
+    expect(await rowCounts()).toEqual({ orders: 0, items: 0, history: 0 });
+    expect(await stockOfProduct(p.id)).toBe(10);
+  });
+
+  it("if the provider throws: safe CONFLICT, nothing written, stock unchanged", async () => {
     h.userId = (await insertUser(db)).id;
     const prov = provider(null);
     prov.createCheckoutSession.mockRejectedValue(new Error("Maya POST -> 401: bad key pk-live-xyz"));
@@ -565,58 +632,35 @@ describe("placeOrderAction with Maya (ORD-11, ORD-13, INV-02)", () => {
     spy.mockRestore();
     expect(res).toMatchObject({ ok: false, code: "CONFLICT" });
     expect(JSON.stringify(res)).not.toContain("pk-live");
+    expect(await rowCounts()).toEqual({ orders: 0, items: 0, history: 0 });
     expect(await stockOfProduct(p.id)).toBe(10);
-    const [row] = await db.select().from(orders);
-    expect(row).toMatchObject({ status: "cancelled", mayaCheckoutId: null });
-    expect(row.stockRestoredAt).not.toBeNull();
   });
 
-  it("a retry with the same idempotency key reuses the stored checkout: provider called once, same redirectUrl", async () => {
+  it("repeating the click before payment creates a fresh checkout each time but still writes nothing", async () => {
     h.userId = (await insertUser(db)).id;
-    const prov = provider(null);
-    prov.createCheckoutSession.mockResolvedValue({ checkoutId: "co_r", url: "https://pay.example/co_r" });
+    const prov = okProvider();
     h.provider = prov;
-    const { body } = await input();
-    const a = await placeOrderAction(body);
-    const b = await placeOrderAction(body);
-    expect(a.ok && a.data.redirectUrl).toBe("https://pay.example/co_r");
-    expect(b.ok && b.data.redirectUrl).toBe("https://pay.example/co_r");
-    expect(prov.createCheckoutSession).toHaveBeenCalledTimes(1);
-  });
-
-  it("the stored URL is reused even when the order is past the checkout life", async () => {
-    h.userId = (await insertUser(db)).id;
-    const prov = provider(null);
-    prov.createCheckoutSession.mockResolvedValue({ checkoutId: "co_old", url: "https://pay.example/co_old" });
-    h.provider = prov;
-    const { body } = await input();
-    const first = await placeOrderAction(body);
-    const orderId = first.ok ? first.data.orderId : "";
-    await db.update(orders).set({ createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000) }).where(eq(orders.id, orderId));
-    const again = await placeOrderAction(body);
-    expect(again.ok && again.data.redirectUrl).toBe("https://pay.example/co_old");
-    expect(prov.createCheckoutSession).toHaveBeenCalledTimes(1);
-    expect((await db.select().from(orders).where(eq(orders.id, orderId)))[0].status).toBe("pending");
-  });
-
-  it("lost race: returns the WINNER's url, does not cancel, keeps stock deducted, and warns", async () => {
-    h.userId = (await insertUser(db)).id;
-    const prov = provider(null);
-    prov.createCheckoutSession.mockImplementation(async (o: { id: string }) => {
-      await setMayaCheckout(db as never, o.id, "co_winner", "https://pay.example/winner");
-      return { checkoutId: "co_loser", url: "https://pay.example/loser" };
-    });
-    h.provider = prov;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { p, body } = await input();
+    await placeOrderAction(body);
+    await placeOrderAction(body);
+    expect(prov.createCheckoutSession).toHaveBeenCalledTimes(2);
+    const [a, b] = prov.createCheckoutSession.mock.calls.map((c) => c[0].id);
+    expect(a).not.toBe(b);
+    expect(await rowCounts()).toEqual({ orders: 0, items: 0, history: 0 });
+    expect(await stockOfProduct(p.id)).toBe(10);
+  });
+
+  it("when this attempt already became an order, points at that order and creates no new checkout", async () => {
+    const user = await insertUser(db);
+    h.userId = user.id;
+    const prov = okProvider();
+    h.provider = prov;
+    const { body } = await input();
+    const existing = await createOrder(asDb(db), user, body, { shippingFeeCents: 0 });
     const res = await placeOrderAction(body);
-    expect(warn).toHaveBeenCalled();
-    warn.mockRestore();
-    expect(res).toMatchObject({ ok: true, data: { redirectUrl: "https://pay.example/winner" } });
-    const [row] = await db.select().from(orders);
-    expect(row).toMatchObject({ status: "pending", mayaCheckoutId: "co_winner", mayaCheckoutUrl: "https://pay.example/winner" });
-    expect(row.stockRestoredAt).toBeNull();
-    expect(await stockOfProduct(p.id)).toBe(8);
+    expect(res).toEqual({ ok: true, data: { redirectUrl: `/checkout/success?order=${existing.orderId}` } });
+    expect(prov.createCheckoutSession).not.toHaveBeenCalled();
+    expect(await db.select().from(orders)).toHaveLength(1);
   });
 
   it("without a configured provider a Maya order is rejected before anything is created", async () => {
@@ -628,15 +672,16 @@ describe("placeOrderAction with Maya (ORD-11, ORD-13, INV-02)", () => {
     expect(await stockOfProduct(p.id)).toBe(10);
   });
 
-  it("COD never calls the provider and has no redirectUrl", async () => {
+  it("COD never calls the provider, creates the order now and has no redirectUrl", async () => {
     h.userId = (await insertUser(db)).id;
     const prov = provider(null);
     h.provider = prov;
     const p = await insertProduct(db, { amount: "25.00", stock: 10 });
     const res = await placeOrderAction(orderInput([{ productId: p.id, quantity: 1 }], { paymentMethod: "cod" }));
-    expect(res).toMatchObject({ ok: true });
-    expect(res.ok && res.data.redirectUrl).toBeUndefined();
+    expect(res).toMatchObject({ ok: true, data: { orderId: expect.any(String) } });
+    expect(res.ok && "redirectUrl" in res.data).toBe(false);
     expect(prov.createCheckoutSession).not.toHaveBeenCalled();
+    expect(await stockOfProduct(p.id)).toBe(9);
   });
 
   it("the retired 'stripe' payment method is a validation error", async () => {
@@ -650,18 +695,5 @@ describe("placeOrderAction with Maya (ORD-11, ORD-13, INV-02)", () => {
   it("requires a session", async () => {
     const { body } = await input();
     expect(await placeOrderAction(body)).toMatchObject({ ok: false, code: "UNAUTHORIZED" });
-  });
-
-  it("a retried submission (same idempotency key) does not create a second checkout or deduct stock twice", async () => {
-    h.userId = (await insertUser(db)).id;
-    const prov = provider(null);
-    prov.createCheckoutSession.mockResolvedValue({ checkoutId: "co_i", url: "https://pay.example/co_i" });
-    h.provider = prov;
-    const { p, body } = await input();
-    await placeOrderAction(body);
-    const again = await placeOrderAction(body);
-    expect(again).toMatchObject({ ok: true });
-    expect(await db.select().from(orders)).toHaveLength(1);
-    expect(await stockOfProduct(p.id)).toBe(8);
   });
 });

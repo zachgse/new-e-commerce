@@ -123,6 +123,12 @@ export type MayaReconcileOutcome =
   | "amount_mismatch"
   /** Order was already paid; Maya holds extra successful payments and a refund note was added. */
   | "duplicate_payment"
+  /** Checkout-first flow: paid, but items sold out meanwhile; order recorded as cancelled + paid (refund). */
+  | "sold_out"
+  /** Checkout-first flow: a second paid checkout for an attempt that already has an order (refund note added). */
+  | "duplicate_checkout"
+  /** Checkout-first flow: paid, but metadata missing/forged/inconsistent; nothing was written. */
+  | "invalid"
   | "open"
   | "failed"
   | "expired"
@@ -133,17 +139,21 @@ export type MayaReconcileOutcome =
 
 /** Result of the Maya return-path sync (state always comes from Maya, never the browser). */
 export type SyncPaymentResult = {
+  /** The order holding this payment (the reference itself unless it was a duplicate checkout). */
   orderId: string;
   outcome: MayaReconcileOutcome;
   changed: boolean;
-  paymentStatus: PaymentStatus;
-  orderStatus: OrderStatus;
+  /** False until the paid checkout has been turned into an order; statuses are then null. */
+  exists: boolean;
+  paymentStatus: PaymentStatus | null;
+  orderStatus: OrderStatus | null;
 };
 
-export type PlaceOrderActionResult = PlaceOrderResult & {
-  /** Present for Maya orders: redirect the browser here to pay. */
-  redirectUrl?: string;
-};
+/**
+ * COD returns the created order. Maya creates NO order at this point (it is
+ * created after payment is confirmed), so it returns only where to pay.
+ */
+export type PlaceOrderActionResult = PlaceOrderResult | { redirectUrl: string };
 
 export type CancelOrderResult = {
   orderId: string;

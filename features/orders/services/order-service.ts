@@ -1,7 +1,7 @@
 import "server-only";
 import type { Database } from "@/lib/db/client";
 import { assertAdminActor } from "@/lib/auth/assert-admin";
-import type { Order } from "@/lib/db/schema";
+import type { Order, Product } from "@/lib/db/schema";
 import {
   CUSTOMER_CANCELLABLE_STATUSES,
   canTransition,
@@ -33,6 +33,7 @@ import {
   shipmentSchema,
   createOrderSchema,
   type CreateOrderInput,
+  type ParsedCreateOrder,
 } from "../schemas";
 import type {
   CancelOrderResult,
@@ -71,6 +72,65 @@ const toResult = (o: Order): PlaceOrderResult => ({
   paymentMethod: o.paymentMethod as PlaceOrderResult["paymentMethod"],
 });
 
+// ------------------------------------------------- shared validation + pricing
+
+/** Re-validate (defense in depth) and merge duplicate lines. Throws ValidationError. */
+export function parseOrderInput(rawInput: CreateOrderInput): ParsedCreateOrder {
+  const parsed = createOrderSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    const fe: FieldErrors = {};
+    for (const issue of parsed.error.issues) fe[issue.path.join(".") || "_"] ??= issue.message;
+    throw new ValidationError(undefined, fe);
+  }
+  return parsed.data;
+}
+
+export function assertShippingFee(config: OrderConfig): void {
+  if (!Number.isSafeInteger(config.shippingFeeCents) || config.shippingFeeCents < 0) {
+    throw new Error("Invalid shipping fee configuration");
+  }
+}
+
+export type PricedLine = { product: Product; quantity: number; unitCents: number; lineCents: number };
+
+/**
+ * The ordering rules shared by createOrder (locked rows) and the Maya checkout
+ * click (plain reads): only active products with enough stock, prices from the
+ * product rows. Per-line problems come back as `items.<id>` field errors
+ * ("unavailable" | "stock:N"), which the checkout UI already understands.
+ */
+export function priceOrderLines(
+  byId: Map<string, Product>,
+  items: ParsedCreateOrder["items"],
+  shippingCents: number,
+): { lines: PricedLine[]; subtotalCents: number; totalCents: number } {
+  const fieldErrors: FieldErrors = {};
+  for (const line of items) {
+    const p = byId.get(line.productId);
+    if (!p || p.status !== "active") {
+      fieldErrors[`${ITEM_ERROR_PREFIX}${line.productId}`] = "unavailable";
+    } else if (p.stock < line.quantity) {
+      fieldErrors[`${ITEM_ERROR_PREFIX}${line.productId}`] = `stock:${p.stock}`;
+    }
+  }
+  if (Object.keys(fieldErrors).length > 0) {
+    throw new ValidationError(
+      "Some items are no longer available in the requested quantity.",
+      fieldErrors,
+    );
+  }
+
+  const lines = items.map((line) => {
+    const p = byId.get(line.productId)!;
+    const unitCents = toCents(p.amount);
+    return { product: p, quantity: line.quantity, unitCents, lineCents: unitCents * line.quantity };
+  });
+  const subtotalCents = lines.reduce((sum, l) => sum + l.lineCents, 0);
+  const totalCents = subtotalCents + shippingCents;
+  if (!Number.isSafeInteger(totalCents)) throw new ValidationError("Order total is too large.");
+  return { lines, subtotalCents, totalCents };
+}
+
 // ---------------------------------------------------------------- createOrder
 
 /**
@@ -86,17 +146,8 @@ export async function createOrder(
   config: OrderConfig,
 ): Promise<PlaceOrderResult> {
   if (actor.status !== "active") throw new ForbiddenError("This account has been deactivated.");
-  if (!Number.isSafeInteger(config.shippingFeeCents) || config.shippingFeeCents < 0) {
-    throw new Error("Invalid shipping fee configuration");
-  }
-  // Re-validate (defense in depth) and merge duplicate lines.
-  const parsed = createOrderSchema.safeParse(rawInput);
-  if (!parsed.success) {
-    const fe: FieldErrors = {};
-    for (const issue of parsed.error.issues) fe[issue.path.join(".") || "_"] ??= issue.message;
-    throw new ValidationError(undefined, fe);
-  }
-  const input = parsed.data;
+  assertShippingFee(config);
+  const input = parseOrderInput(rawInput);
 
   return db.transaction(async (tx) => {
     // Duplicate submission (double click / retry): return the existing order.
@@ -114,32 +165,9 @@ export async function createOrder(
     if (raced) return toResult(raced);
     const byId = new Map(locked.map((p) => [p.id, p]));
 
-    const fieldErrors: FieldErrors = {};
-    for (const line of input.items) {
-      const p = byId.get(line.productId);
-      if (!p || p.status !== "active") {
-        fieldErrors[`${ITEM_ERROR_PREFIX}${line.productId}`] = "unavailable";
-      } else if (p.stock < line.quantity) {
-        fieldErrors[`${ITEM_ERROR_PREFIX}${line.productId}`] = `stock:${p.stock}`;
-      }
-    }
-    if (Object.keys(fieldErrors).length > 0) {
-      throw new ValidationError(
-        "Some items are no longer available in the requested quantity.",
-        fieldErrors,
-      );
-    }
-
-    const lines = input.items.map((line) => {
-      const p = byId.get(line.productId)!;
-      const unitCents = toCents(p.amount);
-      return { product: p, quantity: line.quantity, unitCents, lineCents: unitCents * line.quantity };
-    });
-    const subtotalCents = lines.reduce((sum, l) => sum + l.lineCents, 0);
     const shippingCents = config.shippingFeeCents;
     const discountCents = 0;
-    const totalCents = subtotalCents + shippingCents - discountCents;
-    if (!Number.isSafeInteger(totalCents)) throw new ValidationError("Order total is too large.");
+    const { lines, subtotalCents, totalCents } = priceOrderLines(byId, input.items, shippingCents);
 
     const order = await insertOrderIfNew(tx, {
       userId: actor.id,
@@ -541,7 +569,7 @@ export async function markOrderPaidByMaya(
  * note already exists (checked under the caller's row lock). Never changes
  * statuses or stock. Returns true when a note was added.
  */
-async function addDuplicatePaymentNote(
+export async function addDuplicatePaymentNote(
   tx: Database,
   order: Order,
   paidCount: number,
@@ -579,7 +607,7 @@ export type MayaReconcileResult = {
   stockRestored: boolean;
 };
 
-const NO_CHANGE = (outcome: MayaReconcileOutcome): MayaReconcileResult => ({
+export const NO_CHANGE = (outcome: MayaReconcileOutcome): MayaReconcileResult => ({
   outcome,
   changed: false,
   stockRestored: false,

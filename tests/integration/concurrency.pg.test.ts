@@ -10,7 +10,7 @@
 // It refuses to run against a database named "pasabuy" (the dev database).
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -23,8 +23,26 @@ import { ConflictError, ValidationError } from "@/lib/errors";
 import type { AppUser } from "@/lib/auth/session";
 import { runProposalTool } from "@/features/admin-assistant/proposal-tools";
 import { cancelProposal, confirmProposal } from "@/features/admin-assistant/proposal-service";
+import { finalizeMayaCheckout, signCheckoutPayload } from "@/features/orders/services/maya-checkout";
+import type { PaymentProvider } from "@/features/payments/types";
 import { orderInput } from "../helpers/orders";
 import { noopHooks, toAppUser } from "../helpers/assistant";
+
+// Signing the checkout metadata needs BETTER_AUTH_SECRET; fall back to a fixed test value
+// when the full environment is not configured (the real getEnv wins when it is).
+vi.mock("@/lib/env", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/env")>();
+  return {
+    ...original,
+    getEnv: () => {
+      try {
+        return original.getEnv();
+      } catch {
+        return { BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-1234" } as ReturnType<typeof original.getEnv>;
+      }
+    },
+  };
+});
 
 const URL_ = process.env.TEST_DATABASE_URL;
 
@@ -180,6 +198,93 @@ describe.skipIf(!URL_)("real Postgres concurrency", () => {
     // Whatever interleaving happened, stock = 4 (restored) - bought, and never negative.
     expect(await stock(p.id)).toBe(4 - bought);
     expect(bought).toBeLessThanOrEqual(4);
+  });
+
+  // ------------------------------------------- checkout-first Maya finalize (D4/D6)
+
+  /** A paid Maya checkout (2 x 10.00) with valid signed metadata, served by a stub provider. */
+  function paidMayaCheckout(userId: string, productId: string, over: { key?: string; qty?: number } = {}) {
+    const ref = randomUUID();
+    const qty = over.qty ?? 2;
+    const payload = {
+      ref,
+      uid: userId,
+      key: over.key ?? randomUUID(),
+      email: "juan@example.com",
+      ship: { name: "Juan", phone: "0917", address: "1 Rizal St" },
+      pm: "maya" as const,
+      items: [{ id: productId, qty, cents: 1000 }],
+      fee: 0,
+      total: 1000 * qty,
+      iat: Date.now(),
+    };
+    const provider = {
+      name: "maya" as const,
+      createCheckoutSession: vi.fn(),
+      getPaymentReference: vi.fn(async () => null),
+      getPaymentState: vi.fn(async () => ({
+        status: "paid" as const,
+        amountCents: payload.total,
+        currency: "PHP",
+        paymentId: `co_${ref}`,
+      })),
+      getCheckout: vi.fn(async () => ({
+        checkoutId: `co_${ref}`,
+        referenceNumber: ref,
+        metadata: signCheckoutPayload(payload),
+        createdAt: null,
+      })),
+    } satisfies PaymentProvider;
+    return { ref, provider };
+  }
+
+  it("20 concurrent finalizes of one paid reference create exactly one order and deduct stock once", async () => {
+    const p = await mkProduct(10);
+    const c = await mkUser();
+    const { ref, provider } = paidMayaCheckout(c.id, p.id);
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => finalizeMayaCheckout(d(), ref, provider)),
+    );
+    expect(results.filter((r) => r.stockDeducted)).toHaveLength(1);
+    const mine = await db.select().from(orders).where(eq(orders.userId, c.id));
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ id: ref, status: "processing", paymentStatus: "paid" });
+    expect(await stock(p.id)).toBe(8);
+  });
+
+  it("concurrent finalizes of two paid checkouts for one attempt make one order and one refund note", async () => {
+    const p = await mkProduct(10);
+    const c = await mkUser();
+    const key = randomUUID();
+    const a = paidMayaCheckout(c.id, p.id, { key });
+    const b = paidMayaCheckout(c.id, p.id, { key });
+    await Promise.all([
+      ...Array.from({ length: 5 }, () => finalizeMayaCheckout(d(), a.ref, a.provider)),
+      ...Array.from({ length: 5 }, () => finalizeMayaCheckout(d(), b.ref, b.provider)),
+    ]);
+    const mine = await db.select().from(orders).where(eq(orders.userId, c.id));
+    expect(mine).toHaveLength(1);
+    expect(await stock(p.id)).toBe(8);
+    const notes = await db
+      .select()
+      .from(schema.orderStatusHistory)
+      .where(eq(schema.orderStatusHistory.orderId, mine[0].id));
+    expect(notes.filter((n) => /refund/i.test(n.note ?? ""))).toHaveLength(1);
+  });
+
+  it("concurrent paid checkouts for scarce stock never oversell: the rest are cancelled + paid", async () => {
+    const p = await mkProduct(5);
+    const buyers = await Promise.all(Array.from({ length: 10 }, () => mkUser()));
+    const checkouts = buyers.map((b) => paidMayaCheckout(b.id, p.id, { qty: 1 }));
+    await Promise.all(checkouts.map((c) => finalizeMayaCheckout(d(), c.ref, c.provider)));
+    const rows = await db
+      .select()
+      .from(orders)
+      .where(sql`id in (${sql.join(checkouts.map((c) => sql`${c.ref}::uuid`), sql`, `)})`);
+    expect(rows).toHaveLength(10);
+    expect(rows.filter((r) => r.status === "processing")).toHaveLength(5);
+    expect(rows.filter((r) => r.status === "cancelled" && r.paymentStatus === "paid")).toHaveLength(5);
+    expect(await stock(p.id)).toBe(0);
   });
 
   // ---------------------------------------------------------- admin assistant (D14)

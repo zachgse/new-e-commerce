@@ -6,6 +6,7 @@ export { isMayaEnabled } from "./maya-provider";
 export { PAYMENT_CURRENCY } from "./types";
 export type {
   CheckoutOrder,
+  CheckoutDetails,
   CheckoutSession,
   PaymentLookup,
   PaymentProvider,

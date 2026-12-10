@@ -5,6 +5,7 @@
 import { headers } from "next/headers";
 import { requireAdmin, requireUser } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
+import type { OrderStatus, PaymentStatus } from "@/lib/domain/constants";
 import { toCents } from "@/lib/domain/money";
 import { ConflictError, NotFoundError, RateLimitedError, ValidationError } from "@/lib/errors";
 import { clientIpFrom, consumeRateLimit } from "@/lib/rate-limit";
@@ -23,7 +24,7 @@ import {
   updatePaymentStatusSchema,
 } from "./schemas";
 import { afterCancel, invalidateOrderPages, invalidateStockCaches } from "./after-write";
-import { getItemsForOrder, getOrderById, setMayaCheckout } from "./repositories/order-repository";
+import { getOrderById } from "./repositories/order-repository";
 import {
   cancelOrder,
   createOrder,
@@ -31,6 +32,7 @@ import {
   updateOrderStatus,
   updatePaymentStatus,
 } from "./services/order-service";
+import { finalizeMayaCheckout, prepareMayaCheckout } from "./services/maya-checkout";
 import { getPayableMayaOrder, lookupGuestOrder, quoteCart } from "./services/order-queries";
 import type {
   CancelOrderResult,
@@ -46,14 +48,18 @@ const LOOKUP_MAX_PER_IP = 10;
 const LOOKUP_MAX_PER_ORDER = 5;
 const SYNC_WINDOW_MS = 60 * 1000;
 const SYNC_MAX_PER_ORDER = 20;
+const SYNC_MAX_PER_USER = 60;
+const SYNC_MAX_PER_IP = 60;
 const RESUME_MAX_PER_ORDER = 10;
 
 // ------------------------------------------------------------------ customer
 
 /**
- * Place an order. Allowed for guests (anonymous session, D11). For Maya the
- * result carries `redirectUrl`; the order stays unpaid until Maya confirms it
- * (webhook or return-path sync, both via reconcileMayaPayment).
+ * Place an order. Allowed for guests (anonymous session, D11).
+ * COD creates the order now. Maya creates NO order and writes NOTHING here: it
+ * validates the cart, starts a Maya checkout with signed metadata and returns the
+ * payment URL. The order is created only after Maya confirms the payment
+ * (finalizeMayaCheckout, via the webhook or the success-page sync).
  */
 export async function placeOrderAction(
   input: unknown,
@@ -61,78 +67,23 @@ export async function placeOrderAction(
   return runAction(async () => {
     const user = await requireUser();
     const parsed = parseInput(createOrderSchema, input);
+    const config = { shippingFeeCents: toCents(getEnv().SHIPPING_FLAT_FEE) };
 
-    const provider = parsed.paymentMethod === "maya" ? getPaymentProvider() : null;
-    if (parsed.paymentMethod === "maya" && !provider) {
-      throw new ValidationError("Online payment is not available right now.", {
-        paymentMethod: "Online payment is not available right now.",
-      });
+    if (parsed.paymentMethod === "maya") {
+      const provider = getPaymentProvider();
+      if (!provider) {
+        throw new ValidationError("Online payment is not available right now.", {
+          paymentMethod: "Online payment is not available right now.",
+        });
+      }
+      const { redirectUrl } = await prepareMayaCheckout(db, user, parsed, config, provider);
+      return { redirectUrl };
     }
 
-    const result = await createOrder(db, user, parsed, {
-      shippingFeeCents: toCents(getEnv().SHIPPING_FLAT_FEE),
-    });
+    const result = await createOrder(db, user, parsed, config);
     await invalidateStockCaches(result.orderId);
     invalidateOrderPages(result.orderId);
-
-    if (!provider) return result;
-
-    const order = await getOrderById(db, result.orderId);
-    if (!order || order.status !== "pending" || order.paymentStatus !== "unpaid") {
-      return result; // retry of an order that is already paid/cancelled
-    }
-
-    // Maya has no idempotency key: never create a second checkout for the same order
-    // (retry / double submit). Reuse the stored one even if it is past its life; reconcile
-    // will cancel the order and the customer starts over.
-    if (order.mayaCheckoutId && order.mayaCheckoutUrl) {
-      return { ...result, redirectUrl: order.mayaCheckoutUrl };
-    }
-
-    let checkoutId: string | undefined;
-    try {
-      const items = await getItemsForOrder(db, order.id);
-      const session = await provider.createCheckoutSession({
-        id: order.id,
-        orderNumber: order.orderNumber,
-        contactEmail: order.contactEmail,
-        shippingFeeCents: toCents(order.shippingFee),
-        items: items.map((i) => ({
-          name: i.productName,
-          image: i.productImage,
-          unitPriceCents: toCents(i.unitPrice),
-          quantity: i.quantity,
-        })),
-      });
-      checkoutId = session.checkoutId;
-      if (await setMayaCheckout(db, order.id, session.checkoutId, session.url)) {
-        return { ...result, redirectUrl: session.url };
-      }
-      // Lost a race with a concurrent submission that stored its checkout first. Hand out
-      // the WINNER's URL only; the order stays valid, so do not cancel it.
-      console.warn("[checkout] discarding duplicate Maya checkout", {
-        orderId: order.id,
-        losingCheckoutId: session.checkoutId,
-      });
-      const winner = await getOrderById(db, order.id);
-      if (!winner?.mayaCheckoutUrl) throw new Error("Stored Maya checkout missing after race");
-      return { ...result, redirectUrl: winner.mayaCheckoutUrl };
-    } catch (err) {
-      // Never leave an unpayable Maya order holding stock: cancel + restock.
-      // If Maya created a checkout but we failed to store it, a later payment is still
-      // matched by order id (reconcile) and flagged for refund; log the id for support.
-      console.error("[checkout] could not start Maya checkout", { orderId: order.id, checkoutId }, err);
-      const cancelled = await cancelOrder(
-        db,
-        { id: null, role: "system" },
-        order.id,
-        { reason: "Cancelled automatically (payment could not be started)." },
-      );
-      await afterCancel(order.id, cancelled);
-      throw new ConflictError(
-        "We could not start the Maya payment. Nothing was charged. Please try again or choose cash on delivery.",
-      );
-    }
+    return result;
   });
 }
 
@@ -176,34 +127,56 @@ export async function quoteCartAction(input: unknown): Promise<ActionResult<Cart
 }
 
 /**
- * Return-path reconciliation. Webhooks cannot reach localhost and may be late, so
- * the success/order pages call this on load. The caller (owner or admin) only
- * names an order; the state always comes from a server-to-Maya fetch, so the
- * browser proves nothing. Rate limited per user and order.
+ * Return-path finalization. Webhooks cannot reach localhost and may be late, so the
+ * success page calls this. The caller only names a Maya reference (the future order
+ * id); the state always comes from a server-to-Maya fetch, so the browser proves
+ * nothing. Before the order exists only a minimal status is returned. Afterwards the
+ * order must belong to the caller (or an admin). Rate limited per user and reference.
  */
 export async function syncMayaPaymentAction(
   input: unknown,
 ): Promise<ActionResult<SyncPaymentResult>> {
   return runAction(async () => {
     const user = await requireUser();
-    const { orderId } = parseInput(orderIdSchema, input);
-    const order = await getOrderById(db, orderId);
-    if (!order || (user.role !== "admin" && order.userId !== user.id)) throw new NotFoundError(); // AUTH-04
-    if (!consumeRateLimit(`maya-sync:${user.id}:${orderId}`, SYNC_MAX_PER_ORDER, SYNC_WINDOW_MS)) {
+    const { orderId: reference } = parseInput(orderIdSchema, input);
+    const ip = clientIpFrom(await headers());
+    if (
+      !consumeRateLimit(`maya-sync-ip:${ip}`, SYNC_MAX_PER_IP, SYNC_WINDOW_MS) ||
+      !consumeRateLimit(`maya-sync:${user.id}:${reference}`, SYNC_MAX_PER_ORDER, SYNC_WINDOW_MS) ||
+      !consumeRateLimit(`maya-sync-user:${user.id}`, SYNC_MAX_PER_USER, SYNC_WINDOW_MS)
+    ) {
       throw new RateLimitedError();
     }
 
-    const result = await reconcileMayaPayment(db, orderId);
-    if (result.stockRestored) await invalidateStockCaches(orderId);
-    if (result.changed) invalidateOrderPages(orderId);
+    // An existing order is only ever touched for its owner or an admin (AUTH-04).
+    const before = await getOrderById(db, reference);
+    if (before && user.role !== "admin" && before.userId !== user.id) throw new NotFoundError();
 
-    const fresh = (await getOrderById(db, orderId)) ?? order;
+    const result = await finalizeMayaCheckout(db, reference);
+    const heldBy = result.orderId ?? reference;
+    if (result.stockRestored || result.stockDeducted) await invalidateStockCaches(heldBy);
+    if (result.changed) invalidateOrderPages(heldBy);
+
+    const fresh = await getOrderById(db, heldBy);
+    if (!fresh) {
+      // Not paid (yet): nothing about any order is revealed.
+      return {
+        orderId: reference,
+        outcome: result.outcome,
+        changed: false,
+        exists: false,
+        paymentStatus: null,
+        orderStatus: null,
+      };
+    }
+    if (user.role !== "admin" && fresh.userId !== user.id) throw new NotFoundError();
     return {
-      orderId,
+      orderId: fresh.id,
       outcome: result.outcome,
       changed: result.changed,
-      paymentStatus: fresh.paymentStatus as SyncPaymentResult["paymentStatus"],
-      orderStatus: fresh.status as SyncPaymentResult["orderStatus"],
+      exists: true,
+      paymentStatus: fresh.paymentStatus as PaymentStatus,
+      orderStatus: fresh.status as OrderStatus,
     };
   });
 }

@@ -192,6 +192,23 @@ Client-side validation is for usability, not security.
     and deducts stock according to the inventory policy.
 7.  The server returns the created order reference.
 
+**Maya (online) orders are created only after payment** (D4, D6,
+2026-12-10). For Maya, steps 2 to 5 run read-only at the Checkout
+click, and no database row is written. The server creates a Maya
+checkout whose `metadata` carries the cart, shipping details and
+totals, HMAC-signed with a key derived from `BETTER_AUTH_SECRET`, and
+whose reference number is a fresh UUID that later becomes the order
+id. When Maya reports a successful payment (webhook, or the success
+page's sync action), `finalizeMayaCheckout`
+(`features/orders/services/maya-checkout.ts`) reads the checkout back
+from Maya with the secret key. It verifies the signature, the
+reference and the paid amount, then runs step 6 in one transaction,
+with the order already paid and moved to `processing`. If an item sold
+out between the click and the payment, the order is recorded as
+`cancelled` with payment `paid`, no stock change, and a note telling an
+admin to refund. A failed or abandoned Maya checkout leaves the
+database untouched.
+
 The client must never be trusted to provide the final price or stock
 availability.
 
@@ -254,10 +271,15 @@ availability.
                                       `PaymentProvider` interface. Maya
                                       webhooks are unsigned, so payment
                                       state is only trusted after a
-                                      server-to-Maya fetch
-                                      (`reconcileMayaPayment`); webhook
-                                      and browser redirects only name an
-                                      order
+                                      server-to-Maya fetch. A Maya
+                                      order is created only after
+                                      payment, from signed checkout
+                                      metadata
+                                      (`finalizeMayaCheckout`); legacy
+                                      unpaid orders use
+                                      `reconcileMayaPayment`. Webhook
+                                      and browser redirects only name a
+                                      reference
 
   Inventory changes                   Server-side transactional operation
 

@@ -70,6 +70,7 @@ export function CheckoutFlow({
   hasSession,
   registered,
   prefill,
+  paymentNotice,
 }: {
   mayaEnabled: boolean;
   shippingFeeCents: number;
@@ -78,6 +79,8 @@ export function CheckoutFlow({
   /** The session belongs to a registered (non-guest) account. */
   registered: boolean;
   prefill: CheckoutPrefill;
+  /** Set when Maya sent the customer back without a completed payment. */
+  paymentNotice?: "failed" | "cancelled";
 }) {
   const router = useRouter();
   const hydrated = useHydrated();
@@ -111,6 +114,7 @@ export function CheckoutFlow({
   const [sessionReady, setSessionReady] = useState(hasSession);
 
   const [priceNotice, setPriceNotice] = useState<string | null>(null);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   // Coming back from Maya via the back button restores this page from the
   // bfcache with the "redirecting" screen; show the form again.
@@ -280,10 +284,10 @@ export function CheckoutFlow({
 
       if (res.ok) {
         setRedirecting(true);
-        if (res.data.redirectUrl) {
-          // Maya: keep the cart and attempt key until payment completes, so
-          // coming back (cancel/back button) can resume the same order. The
-          // success page clears the cart.
+        if ("redirectUrl" in res.data) {
+          // Maya: no order exists yet (it is created once the payment is confirmed).
+          // Keep the cart and attempt key so coming back (cancel/back button) lets the
+          // customer try again. The success page clears the cart.
           window.location.assign(res.data.redirectUrl);
         } else {
           clearAttemptKey();
@@ -363,6 +367,25 @@ export function CheckoutFlow({
           >
             {STEP_TITLES[activeStep - 1]}
           </h2>
+
+          {paymentNotice && !noticeDismissed ? (
+            <p
+              role="status"
+              className="flex items-start justify-between gap-3 rounded-md border border-line bg-brand-50 px-3 py-2 text-sm"
+            >
+              <span>
+                {paymentNotice === "cancelled" ? "Payment was cancelled." : "Payment was not completed."}{" "}
+                Nothing was charged. You can try again or choose cash on delivery.
+              </span>
+              <button
+                type="button"
+                onClick={() => setNoticeDismissed(true)}
+                className="shrink-0 cursor-pointer underline hover:text-brand"
+              >
+                Dismiss
+              </button>
+            </p>
+          ) : null}
 
           {formError ? (
             <p role="alert" className="rounded-md border border-danger px-3 py-2 text-sm text-danger">

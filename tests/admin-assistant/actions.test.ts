@@ -33,6 +33,7 @@ vi.mock("@/features/payments", () => ({
     createCheckoutSession: h.providerCall,
     getPaymentState: h.providerCall,
     getPaymentReference: h.providerCall,
+    getCheckout: h.providerCall,
   }),
 }));
 

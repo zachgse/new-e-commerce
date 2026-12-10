@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Pasabuy is an e-commerce system built with Next.js 16 (App Router), React 19, TypeScript, and Tailwind 4. Customers use the storefront to browse and search products, filter listings, add items to a cart, check out, and track their orders. Administrators use a protected dashboard to manage products and inventory, users and roles, and orders and their statuses. The server enforces the core rules: prices and totals come from trusted data, order creation and stock deduction happen in one transaction, and stock is never restored twice.
+Pasabuy is an e-commerce system built with Next.js 16 (App Router), React 19, TypeScript, and Tailwind 4. Customers use the storefront to browse and search products, filter listings, add items to a cart, check out, and track their orders. Administrators use a protected dashboard to manage products and inventory, users and roles, and orders and their statuses. The server enforces the core rules: prices and totals come from trusted data, order creation and stock deduction happen in one transaction, Maya orders are only created after a verified payment, and stock is never restored twice.
 
 ## Commands
 
@@ -50,11 +50,12 @@ TEST_DATABASE_URL=postgres://pasabuy:pasabuy@localhost:5432/pasabuy_test npm tes
 | Path | What lives there |
 |---|---|
 | `app/` | Routes only, kept thin: storefront (`page.tsx`, `products/`, `checkout/`, `orders/` incl. `orders/lookup`), `(auth)/` (`admin-login`, `signup`), `admin/` (dashboard, `products`, `categories`, `orders`, `users`) |
-| `app/api/` | Route handlers: `auth/[...all]` (Better Auth), `maya/webhook` (unsigned: only names an order, state is re-fetched from Maya), `products/search`, `assistant` (streaming, rate-limited) |
+| `app/api/` | Route handlers: `auth/[...all]` (Better Auth), `maya/webhook` (unsigned: only names a reference, state is re-fetched from Maya), `products/search`, `assistant` (streaming, rate-limited) |
 | `app/media/[...path]` | Serves locally stored uploads |
 | `features/<domain>/` | Business logic per domain: `products` (storefront `services/catalog-service` + `repositories/`; `admin/` subfolder for admin CRUD), `categories`, `orders`, `users`, `payments`, `assistant`. Usual files: `actions.ts` (server actions) → `service.ts` (rules) → `repository.ts` (Drizzle queries), plus `schemas.ts` (zod) and `types.ts` |
-| `features/orders/services/order-service.ts` | The core transaction: `createOrder`, `cancelOrder`, `updateOrderStatus`, `updatePaymentStatus`, `reconcileMayaPayment` (the single trusted way a Maya order becomes paid, or is cancelled when failed/expired), and `markOrderPaidByMaya`. `order-queries.ts` holds reads; `order-reports.ts` feeds the dashboard |
-| `features/payments/` | `getPaymentProvider()` returns the Maya provider (`maya-provider.ts`, plain fetch), or `null` unless `MAYA_PUBLIC_KEY` and `MAYA_SECRET_KEY` are set (COD only). `maya-state.ts` maps Maya payments to paid/open/failed/expired. The return-path `syncMayaPaymentAction` and "Pay now" also call `reconcileMayaPayment` |
+| `features/orders/services/order-service.ts` | The core transaction: `createOrder`, `cancelOrder`, `updateOrderStatus`, `updatePaymentStatus`, `reconcileMayaPayment` (legacy unpaid Maya orders created before 2026-12-10: paid, or cancelled when failed/expired), and `markOrderPaidByMaya`. `order-queries.ts` holds reads; `order-reports.ts` feeds the dashboard |
+| `features/orders/services/maya-checkout.ts` | Maya pay-first flow: `prepareMayaCheckout` (Checkout click: read-only stock/price check, creates a Maya checkout carrying HMAC-signed cart metadata, **writes no DB rows**) and `finalizeMayaCheckout` (the single trusted way a Maya order is created: reads the checkout back from Maya, verifies signature, reference and amount, then creates order + items + stock deduction in one transaction; sold out → cancelled + paid with a refund note; delegates to `reconcileMayaPayment` for an existing order) |
+| `features/payments/` | `getPaymentProvider()` returns the Maya provider (`maya-provider.ts`, plain fetch), or `null` unless `MAYA_PUBLIC_KEY` and `MAYA_SECRET_KEY` are set (COD only). `maya-state.ts` maps Maya payments to paid/open/failed/expired. The webhook and the return-path `syncMayaPaymentAction` call `finalizeMayaCheckout`; "Pay now" (legacy orders only) calls `reconcileMayaPayment` |
 | `features/products/cache.ts` | Cache tags (`productsTag`, `productTag(slug)`, `categoriesTag`). Admin writes call `updateTag` with them |
 | `components/` | UI by area (`admin/`, `auth/`, `cart/`, `checkout/`, `home/`, `layout/`, `orders/`, `products/`, `assistant/`) and shared primitives in `components/ui/` |
 | `lib/db/` | `schema.ts` (Drizzle tables: users, sessions, accounts, verifications, categories, products, orders, orderItems, orderStatusHistory), `client.ts`, `testing.ts` (PGlite test DB) |
@@ -82,7 +83,7 @@ The design rationale lives in the docs:
 | `docs/database/database.md` | Data contract: users, products, orders, order_items, status values, indexes, inventory rules |
 | `docs/implementation.md` | Build phases, required business logic, testing strategy, definition of done |
 | `docs/design/UI.md` | Layout, colors (white / `#7F534B`), page specs, UI states |
-| `docs/decisions.md` | **Confirmed decisions**: Postgres + Drizzle, Better Auth (customers: Google + Facebook OAuth only; admins: Google via seeded email, or email + password at `/admin-login` from `SEED_ADMIN_PASSWORD`, stored as a credential row in `accounts`, no sign-up/verification/reset), COD + Maya, stock deducted at submission, DECIMAL in DB / cents in code, status model, guest checkout, status transitions |
+| `docs/decisions.md` | **Confirmed decisions**: Postgres + Drizzle, Better Auth (customers: Google + Facebook OAuth only; admins: Google via seeded email, or email + password at `/admin-login` from `SEED_ADMIN_PASSWORD`, stored as a credential row in `accounts`, no sign-up/verification/reset), COD + Maya, stock deducted at submission (COD) or after verified payment (Maya), DECIMAL in DB / cents in code, status model, guest checkout, status transitions |
 | `plan.md` | Earlier stack proposal (Firebase/Firestore, Stripe Checkout, Zustand, nuqs, shadcn, motion) |
 
 `docs/` is the source of truth. `plan.md` is only a proposal and loses wherever the two conflict. The former conflicts (Firestore vs. relational, status values, money, categories, stock deduction point, guest checkout) are resolved in `docs/decisions.md`. Follow it, and don't reopen those decisions without the user.
@@ -93,6 +94,7 @@ The design rationale lives in the docs:
 - Every write is authenticated, authorized, and validated on the server. Hiding UI is not access control.
 - Prices and totals are computed on the server from trusted product data.
 - Order + order_items + stock deduction happen in one transaction. Stock never goes negative, and restoring stock is idempotent.
+- A Maya checkout writes nothing to the database until Maya confirms payment. Never create orders or reserve stock at the Maya Checkout click.
 - Order status and payment status are separate. Order items keep snapshots of name, image, and price. Archive records, don't delete them.
 
 **Next.js 16 specifics** (check `node_modules/next/dist/docs/` before using any API):

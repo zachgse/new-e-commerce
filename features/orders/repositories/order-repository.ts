@@ -95,19 +95,40 @@ export async function insertOrderIfNew(
   return row;
 }
 
+/**
+ * Insert an order with a caller-chosen id (Maya checkout-first flow). Any unique
+ * conflict (same id, same user + idempotency key, same Maya checkout id) yields
+ * undefined instead of an error; the caller looks up which one it was.
+ */
+export async function insertOrderIfAbsent(
+  tx: DbOrTx,
+  values: NewOrder,
+): Promise<Order | undefined> {
+  const [row] = await tx.insert(orders).values(values).onConflictDoNothing().returning();
+  return row;
+}
+
 export async function insertOrderItems(tx: DbOrTx, values: NewOrderItem[]): Promise<void> {
   if (values.length > 0) await tx.insert(orderItems).values(values);
 }
 
 export async function insertHistory(
   tx: DbOrTx,
-  row: { orderId: string; status: OrderStatus; note?: string | null; changedBy?: string | null },
+  row: {
+    orderId: string;
+    status: OrderStatus;
+    note?: string | null;
+    changedBy?: string | null;
+    /** Explicit timestamp, for rows written in one transaction that must keep their order. */
+    createdAt?: Date;
+  },
 ): Promise<void> {
   await tx.insert(orderStatusHistory).values({
     orderId: row.orderId,
     status: row.status,
     note: row.note ?? null,
     changedBy: row.changedBy ?? null,
+    ...(row.createdAt ? { createdAt: row.createdAt } : {}),
   });
 }
 

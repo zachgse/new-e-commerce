@@ -342,6 +342,7 @@ describe("system actors are never logged (AUDIT-01)", () => {
       createCheckoutSession: vi.fn(),
       getPaymentState: vi.fn(async () => state),
       getPaymentReference: vi.fn(),
+      getCheckout: vi.fn(),
     });
     const a = await mk("a");
     const b = await mk("b");

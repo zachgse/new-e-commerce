@@ -183,7 +183,7 @@ describe("getPaymentState", () => {
   it("GETs /payments/v1/payment-rrns/{orderId} with the SECRET key", async () => {
     respond = () => json([{ id: "p1", status: "PAYMENT_SUCCESS", isPaid: true, amount: 180.97, currency: "PHP" }]);
     const state = await mayaProvider.getPaymentState(lookup());
-    expect(state).toEqual({ status: "paid", amountCents: 18097, currency: "PHP", paidCount: 1 });
+    expect(state).toEqual({ status: "paid", amountCents: 18097, currency: "PHP", paidCount: 1, paymentId: "p1", paidPayments: [{ id: "p1", amountCents: 18097, currency: "PHP" }] });
     expect(calls[0].url).toBe(`https://pg-sandbox.paymaya.com/payments/v1/payment-rrns/${ORDER_ID}`);
     expect(calls[0].init.method).toBe("GET");
     expect((calls[0].init.headers as Record<string, string>).Authorization).toBe(basic("sk-test-secret"));

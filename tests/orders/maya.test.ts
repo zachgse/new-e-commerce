@@ -13,7 +13,7 @@ import {
   reconcileMayaPayment,
   cancelOrder,
 } from "@/features/orders/services/order-service";
-import type { PaymentProvider, PaymentState } from "@/features/payments/types";
+import type { CheckoutDetails, PaymentProvider, PaymentState } from "@/features/payments/types";
 import { insertProduct, insertUser, truncateAll, type TestDb } from "../helpers/db";
 import { auditRows } from "../helpers/audit";
 import { asDb, getOrder, historyOf, orderInput, stockOf } from "../helpers/orders";
@@ -84,6 +84,7 @@ function stub(state: PaymentState | (() => PaymentState | Promise<PaymentState>)
     createCheckoutSession: vi.fn(),
     getPaymentState: vi.fn(async () => (typeof state === "function" ? state() : state)),
     getPaymentReference: vi.fn(async (): Promise<string | null> => null),
+    getCheckout: vi.fn(async (): Promise<CheckoutDetails | null> => null),
   } satisfies PaymentProvider & Record<string, unknown>;
 }
 const paidState = (amountCents = 10000, currency = "PHP"): PaymentState => ({ status: "paid", amountCents, currency });
@@ -559,11 +560,22 @@ describe("maya webhook route (ORD-12, D4)", () => {
     expect(p.getPaymentReference).not.toHaveBeenCalled();
   });
 
-  it("200 for an unknown (well-formed) order id: ignored", async () => {
-    h.provider = stub(paidState());
+  it("200 for an unknown reference that Maya reports open: nothing is written", async () => {
+    h.provider = stub({ status: "open" });
     const res = await POST(hook({ requestReferenceNumber: UUID }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ note: "ignored" });
+    expect(await res.json()).toMatchObject({ note: "open" });
+    expect(await db.select().from(orders)).toHaveLength(0);
+  });
+
+  it("200 'invalid' for an unknown reference Maya reports paid but whose checkout has no signed metadata", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.provider = stub({ status: "paid", amountCents: 10000, currency: "PHP", paymentId: "co_x" });
+    const res = await POST(hook({ requestReferenceNumber: UUID }));
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ note: "invalid" });
+    expect(await db.select().from(orders)).toHaveLength(0);
   });
 
   it("the body status is only a hint: a body claiming PAYMENT_SUCCESS does NOT mark paid when Maya says open", async () => {

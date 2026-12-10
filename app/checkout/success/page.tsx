@@ -4,16 +4,17 @@ import Link from "next/link";
 import { LoginLink } from "@/components/auth/login-link";
 import { notFound } from "next/navigation";
 import { CircleCheck, Clock, Receipt, ShoppingBag, TriangleAlert } from "lucide-react";
-import { MayaPaymentSync } from "@/components/orders/maya-payment-sync";
+import { MayaPaymentPending, MayaPaymentSync } from "@/components/orders/maya-payment-sync";
 import { buttonClasses } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ClearCartOnMount } from "@/components/checkout/clear-cart-on-mount";
+import { ClearAttemptKeyOnMount, ClearCartOnMount } from "@/components/checkout/clear-cart-on-mount";
 import { PAYMENT_METHOD_LABEL } from "@/features/orders/labels";
 import { getOrderDetail } from "@/features/orders/services/order-queries";
 import { requireUserPage } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { NotFoundError } from "@/lib/errors";
 import { formatPHP } from "@/lib/utils/format";
+import { isUuid } from "@/lib/utils/uuid";
 
 export const metadata: Metadata = { title: "Order confirmed" };
 
@@ -22,19 +23,22 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
   const orderId = Array.isArray(sp.order) ? sp.order[0] : sp.order;
-  if (!orderId) notFound();
+  if (!orderId || !isUuid(orderId)) notFound();
   const user = await requireUserPage(`/checkout/success?order=${encodeURIComponent(orderId)}`);
 
   let order;
   try {
     order = await getOrderDetail(db, user, orderId);
   } catch (err) {
-    if (err instanceof NotFoundError) notFound();
-    throw err;
+    if (!(err instanceof NotFoundError)) throw err;
+    // Maya orders are created only after the payment is confirmed, so the reference
+    // in the URL may not have an order yet. Ask Maya (via the server) until it does.
+    // A reference that is not this customer's never gets past the sync action.
+    return <MayaPaymentPending reference={orderId} />;
   }
 
   // The browser landing here proves nothing about payment. Only a server-to-Maya
-  // fetch (reconcileMayaPayment, run by <MayaPaymentSync/>, or the webhook) or an
+  // fetch (finalizeMayaCheckout via <MayaPaymentPending/>, or the webhook) or an
   // admin sets payment_status = paid; we just display it.
   const isMaya = order.paymentMethod === "maya";
   const processing = isMaya && order.paymentStatus === "unpaid" && order.status !== "cancelled";
@@ -43,7 +47,12 @@ async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
   let heading = "Thank you! Your order is placed.";
   let body = "We have received your order and will start preparing it soon. Pay in cash on delivery.";
   let Icon = CircleCheck;
-  if (order.status === "cancelled") {
+  if (order.status === "cancelled" && isMaya && order.paymentStatus === "paid") {
+    heading = "Payment received, but your items sold out";
+    body =
+      "Some items sold out while you were paying, so your order was cancelled. Your payment was received and a refund will be arranged.";
+    Icon = TriangleAlert;
+  } else if (order.status === "cancelled") {
     heading = "This order was cancelled.";
     body = "The items were returned to stock. If you already paid, a refund will be arranged.";
     Icon = TriangleAlert;
@@ -66,6 +75,7 @@ async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
   return (
     <div className="mx-auto flex max-w-xl flex-col items-center gap-4 text-center">
       {order.status !== "cancelled" ? <ClearCartOnMount productIds={productIds} /> : null}
+      {order.status === "cancelled" && order.paymentStatus === "paid" ? <ClearAttemptKeyOnMount /> : null}
       {processing && order.status === "pending" ? <MayaPaymentSync orderId={order.id} /> : null}
       <Icon aria-hidden className="size-16 text-brand" strokeWidth={1.5} />
       <h1 className="text-3xl font-bold" role="status">

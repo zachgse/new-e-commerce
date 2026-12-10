@@ -5,6 +5,7 @@ import { getEnv } from "@/lib/env";
 import { mapMayaPayments } from "./maya-state";
 import {
   PAYMENT_CURRENCY,
+  type CheckoutDetails,
   type CheckoutOrder,
   type CheckoutSession,
   type PaymentLookup,
@@ -84,6 +85,13 @@ function requireKeys(): { publicKey: string; secretKey: string } {
 
 const createResponseSchema = z.object({ checkoutId: z.string().min(1), redirectUrl: z.url({ protocol: /^https$/ }) });
 
+const checkoutSchema = z.object({
+  id: z.string().min(1),
+  requestReferenceNumber: z.string().optional(),
+  metadata: z.unknown().optional(),
+  createdAt: z.string().optional(),
+});
+
 const paymentSchema = z.object({
   id: z.string().optional(),
   isPaid: z.boolean().optional(),
@@ -119,6 +127,11 @@ export const mayaProvider: PaymentProvider = {
   async createCheckoutSession(order: CheckoutOrder): Promise<CheckoutSession> {
     const { publicKey } = requireKeys();
     const base = appUrl();
+    const paths = order.redirectPaths ?? {
+      success: `/checkout/success?order=${order.id}`,
+      failure: `/orders/${order.id}`,
+      cancel: `/orders/${order.id}`,
+    };
 
     // Shipping is sent as an item so the item totals sum exactly to totalAmount.
     // All math is in integer cents; conversion to pesos happens only at the edge.
@@ -146,12 +159,12 @@ export const mayaProvider: PaymentProvider = {
         items: lines,
         buyer: { contact: { email: order.contactEmail } },
         redirectUrl: {
-          success: `${base}/checkout/success?order=${order.id}`,
-          // Failure and cancel land on the order page, which re-checks the payment and offers "Pay now".
-          failure: `${base}/orders/${order.id}`,
-          cancel: `${base}/orders/${order.id}`,
+          success: `${base}${paths.success}`,
+          failure: `${base}${paths.failure}`,
+          cancel: `${base}${paths.cancel}`,
         },
         requestReferenceNumber: order.id,
+        ...(order.metadata ? { metadata: order.metadata } : {}),
       },
     });
     const parsed = createResponseSchema.safeParse(json);
@@ -161,7 +174,40 @@ export const mayaProvider: PaymentProvider = {
 
   async getPaymentState(order: PaymentLookup): Promise<PaymentState> {
     const payments = await fetchPaymentsByReference(order.id);
-    return mapMayaPayments(payments, { orderCreatedAt: order.createdAt, now: new Date() });
+    const ctx = { orderCreatedAt: order.createdAt, now: new Date() };
+    const state = mapMayaPayments(payments, ctx);
+    if (state.status !== "paid") return state;
+    // The paid payment's id is the checkout id; reuse the mapper's own "is paid" rule.
+    const paid = payments.find((p) => mapMayaPayments([p], ctx).status === "paid");
+    const paidPayments = payments.flatMap((p) => {
+      const one = mapMayaPayments([p], ctx);
+      return one.status === "paid" && p.id
+        ? [{ id: p.id, amountCents: one.amountCents, currency: one.currency }]
+        : [];
+    });
+    return { ...state, paymentId: paid?.id, paidPayments };
+  },
+
+  async getCheckout(checkoutId: string): Promise<CheckoutDetails | null> {
+    const { secretKey } = requireKeys();
+    let json: unknown;
+    try {
+      json = await mayaFetch(`/checkout/v1/checkouts/${encodeURIComponent(checkoutId)}`, secretKey, {
+        method: "GET",
+      });
+    } catch (err) {
+      if (err instanceof MayaHttpError && err.status === 404) return null;
+      throw err;
+    }
+    const parsed = checkoutSchema.safeParse(json);
+    if (!parsed.success) throw new Error("Maya returned an unexpected checkout payload");
+    const created = parsed.data.createdAt ? new Date(parsed.data.createdAt) : null;
+    return {
+      checkoutId: parsed.data.id,
+      referenceNumber: parsed.data.requestReferenceNumber ?? null,
+      metadata: parsed.data.metadata ?? null,
+      createdAt: created && !Number.isNaN(created.getTime()) ? created : null,
+    };
   },
 
   async getPaymentReference(paymentId: string): Promise<string | null> {

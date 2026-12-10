@@ -5,13 +5,15 @@ import { clientIpFrom, createRateLimiter } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/utils/uuid";
 import { categoriesTag, productTag, productsTag } from "@/features/products/cache";
 import { getProductSlugsForOrder } from "@/features/orders/repositories/order-repository";
-import { reconcileMayaPayment } from "@/features/orders/services/order-service";
+import { finalizeMayaCheckout } from "@/features/orders/services/maya-checkout";
 import { getPaymentProvider } from "@/features/payments";
 
 // Maya webhook (D4). Maya does NOT sign webhooks, so the body is untrusted: it is
-// used ONLY to find which order to look at. reconcileMayaPayment then re-fetches
-// the real payment state from Maya with the secret key, which makes a forged or
-// replayed call harmless (worst case: one extra Maya lookup). Optional IP allowlist
+// used ONLY to find which reference (future order id) to look at. finalizeMayaCheckout
+// then re-fetches the real payment state from Maya with the secret key, which makes a
+// forged or replayed call harmless (worst case: one extra Maya lookup). A paid
+// checkout becomes an order here (signed metadata verified); legacy unpaid orders are
+// reconciled as before. Optional IP allowlist
 // via MAYA_WEBHOOK_ALLOWED_IPS. 2xx for anything ignorable; 500 on processing
 // errors so Maya retries (the reconcile is idempotent). recheckSettled makes a webhook
 // for an already-paid order re-ask Maya so a second (duplicate) payment gets flagged.
@@ -63,9 +65,9 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (!isUuid(reference)) return ok("no order reference");
 
-    const result = await reconcileMayaPayment(db, reference, provider, { recheckSettled: true });
-    if (result.stockRestored) {
-      const slugs = await getProductSlugsForOrder(db, reference);
+    const result = await finalizeMayaCheckout(db, reference, provider, { recheckSettled: true });
+    if (result.stockRestored || result.stockDeducted) {
+      const slugs = await getProductSlugsForOrder(db, result.orderId ?? reference);
       // Route handlers can't use updateTag; expire immediately instead.
       for (const tag of [productsTag, categoriesTag, ...slugs.map(productTag)]) {
         revalidateTag(tag, { expire: 0 });
@@ -74,13 +76,13 @@ export async function POST(request: Request): Promise<Response> {
     if (result.changed) {
       // Same pages as invalidateOrderPages (that module's updateTag is action-only).
       revalidatePath("/orders");
-      revalidatePath(`/orders/${reference}`);
+      revalidatePath(`/orders/${result.orderId ?? reference}`);
       revalidatePath("/admin/orders");
       revalidatePath("/admin");
     }
     return ok(result.outcome);
   } catch (err) {
-    // 500 makes Maya retry; reconcileMayaPayment is idempotent.
+    // 500 makes Maya retry; finalizeMayaCheckout is idempotent.
     console.error("[maya webhook] processing failed", err);
     return new Response("Webhook handler error", { status: 500 });
   }
