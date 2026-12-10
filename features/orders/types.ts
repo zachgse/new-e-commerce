@@ -150,10 +150,10 @@ export type SyncPaymentResult = {
 };
 
 /**
- * COD returns the created order. Maya creates NO order at this point (it is
- * created after payment is confirmed), so it returns only where to pay.
+ * Maya creates NO order at this point (it is created after payment is confirmed),
+ * so checkout returns only where to pay.
  */
-export type PlaceOrderActionResult = PlaceOrderResult | { redirectUrl: string };
+export type PlaceOrderActionResult = { redirectUrl: string };
 
 export type CancelOrderResult = {
   orderId: string;

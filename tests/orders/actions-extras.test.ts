@@ -11,7 +11,7 @@ import { getPayableMayaOrder, quoteCart } from "@/features/orders/services/order
 import { resetRateLimits } from "@/lib/rate-limit";
 import { ConflictError, NotFoundError } from "@/lib/errors";
 import { insertProduct, insertUser, truncateAll, type TestDb } from "../helpers/db";
-import { asDb, counts, orderInput, rejection } from "../helpers/orders";
+import { asDb, counts, makeLegacyCod, orderInput, rejection } from "../helpers/orders";
 
 const h = vi.hoisted(() => ({
   db: undefined as unknown,
@@ -78,7 +78,7 @@ beforeEach(async () => {
   h.role = "customer";
 });
 
-async function place(over: Record<string, unknown> = {}) {
+async function place({ paymentMethod, ...over }: Record<string, unknown> = {}) {
   const user = await insertUser(db);
   const p = await insertProduct(db, { amount: "25.00", stock: 10 });
   const r = await createOrder(
@@ -87,6 +87,7 @@ async function place(over: Record<string, unknown> = {}) {
     orderInput([{ productId: p.id, quantity: 1 }], over),
     { shippingFeeCents: 0 },
   );
+  if (paymentMethod === "cod") await makeLegacyCod(db, r.orderId);
   const [row] = await db.select().from(orders).where(eq(orders.id, r.orderId));
   return { user, product: p, order: row };
 }
@@ -667,21 +668,25 @@ describe("placeOrderAction with Maya: checkout-first, no writes (ORD-11, ORD-13,
     h.userId = (await insertUser(db)).id;
     h.provider = null;
     const { p, body } = await input();
-    expect(await placeOrderAction(body)).toMatchObject({ ok: false, code: "VALIDATION" });
+    expect(await placeOrderAction(body)).toMatchObject({
+      ok: false,
+      code: "VALIDATION",
+      error: "Online payment is not available right now.",
+    });
     expect(await db.select().from(orders)).toHaveLength(0);
     expect(await stockOfProduct(p.id)).toBe(10);
   });
 
-  it("COD never calls the provider, creates the order now and has no redirectUrl", async () => {
+  it("rejects paymentMethod cod with a validation error, writes nothing and never calls the provider", async () => {
     h.userId = (await insertUser(db)).id;
     const prov = provider(null);
     h.provider = prov;
     const p = await insertProduct(db, { amount: "25.00", stock: 10 });
     const res = await placeOrderAction(orderInput([{ productId: p.id, quantity: 1 }], { paymentMethod: "cod" }));
-    expect(res).toMatchObject({ ok: true, data: { orderId: expect.any(String) } });
-    expect(res.ok && "redirectUrl" in res.data).toBe(false);
+    expect(res).toMatchObject({ ok: false, code: "VALIDATION" });
     expect(prov.createCheckoutSession).not.toHaveBeenCalled();
-    expect(await stockOfProduct(p.id)).toBe(9);
+    expect(await db.select().from(orders)).toHaveLength(0);
+    expect(await stockOfProduct(p.id)).toBe(10);
   });
 
   it("the retired 'stripe' payment method is a validation error", async () => {

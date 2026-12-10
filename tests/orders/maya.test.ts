@@ -16,7 +16,7 @@ import {
 import type { CheckoutDetails, PaymentProvider, PaymentState } from "@/features/payments/types";
 import { insertProduct, insertUser, truncateAll, type TestDb } from "../helpers/db";
 import { auditRows } from "../helpers/audit";
-import { asDb, getOrder, historyOf, orderInput, stockOf } from "../helpers/orders";
+import { asDb, getOrder, historyOf, makeLegacyCod, orderInput, stockOf } from "../helpers/orders";
 
 const h = vi.hoisted(() => ({
   db: undefined as unknown,
@@ -66,9 +66,10 @@ async function mayaOrder(over: { orderStock?: number; method?: "maya" | "cod"; c
   const placed = await createOrder(
     asDb(db),
     customer,
-    orderInput([{ productId: product.id, quantity: 2 }], { paymentMethod: over.method ?? "maya" }),
+    orderInput([{ productId: product.id, quantity: 2 }], { paymentMethod: "maya" }),
     { shippingFeeCents: 0 },
   );
+  if (over.method === "cod") await makeLegacyCod(db, placed.orderId);
   if (over.checkout !== false) {
     await db
       .update(orders)

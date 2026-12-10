@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { LoginLink } from "@/components/auth/login-link";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Pencil, ShoppingBag, Truck } from "lucide-react";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -82,7 +81,6 @@ export function CheckoutFlow({
   /** Set when Maya sent the customer back without a completed payment. */
   paymentNotice?: "failed" | "cancelled";
 }) {
-  const router = useRouter();
   const hydrated = useHydrated();
   const {
     items: allItems,
@@ -92,7 +90,6 @@ export function CheckoutFlow({
     open: openCart,
     setQuantity,
     remove,
-    removeMany,
     refresh,
   } = useCart();
 
@@ -105,7 +102,6 @@ export function CheckoutFlow({
     notes: "",
   });
   const [detailErrors, setDetailErrors] = useState<DetailsErrors>({});
-  const [method, setMethod] = useState<PaymentMethod>("cod");
   const [methodError, setMethodError] = useState<string | undefined>();
   const [limits, setLimits] = useState<Record<string, LineLimit>>({});
   const [pending, setPending] = useState(false);
@@ -201,7 +197,7 @@ export function CheckoutFlow({
   if (nothingSelected && step !== 1) setStep(1);
   const activeStep = nothingSelected ? 1 : step;
   const blocked = items.some((i) => lineProblem(i, limits[i.productId]) !== null);
-  const effectiveMethod: PaymentMethod = method === "maya" && !mayaEnabled ? "cod" : method;
+  const method: PaymentMethod = "maya";
 
   function patchDetails(patch: Partial<CheckoutDetailsState>) {
     setDetails((d) => ({ ...d, ...patch }));
@@ -263,7 +259,7 @@ export function CheckoutFlow({
       shipping: { name: details.name, phone: details.phone, address: details.address },
       contactEmail: details.contactEmail,
       notes: details.notes,
-      paymentMethod: effectiveMethod,
+      paymentMethod: method,
     };
     const fingerprint = JSON.stringify({
       ...payload,
@@ -284,16 +280,10 @@ export function CheckoutFlow({
 
       if (res.ok) {
         setRedirecting(true);
-        if ("redirectUrl" in res.data) {
-          // Maya: no order exists yet (it is created once the payment is confirmed).
-          // Keep the cart and attempt key so coming back (cancel/back button) lets the
-          // customer try again. The success page clears the cart.
-          window.location.assign(res.data.redirectUrl);
-        } else {
-          clearAttemptKey();
-          removeMany(payload.items.map((i) => i.productId));
-          router.push(`/checkout/success?order=${res.data.orderId}`);
-        }
+        // No order exists yet (it is created once the payment is confirmed).
+        // Keep the cart and attempt key so coming back (cancel/back button) lets the
+        // customer try again. The success page clears the cart.
+        window.location.assign(res.data.redirectUrl);
         return;
       }
 
@@ -318,7 +308,6 @@ export function CheckoutFlow({
         setStep(2);
       } else if (fe.paymentMethod) {
         setMethodError(fe.paymentMethod);
-        setMethod("cod");
         setStep(3);
       }
       setFormError(res.error);
@@ -344,9 +333,7 @@ export function CheckoutFlow({
     return (
       <div role="status" className="flex flex-col items-center gap-3 py-24 text-center">
         <Spinner className="size-8 text-brand" label="Redirecting" />
-        <p className="text-lg font-semibold">
-          {effectiveMethod === "maya" ? "Taking you to secure payment..." : "Order placed. One moment..."}
-        </p>
+        <p className="text-lg font-semibold">Taking you to secure payment...</p>
       </div>
     );
   }
@@ -375,7 +362,7 @@ export function CheckoutFlow({
             >
               <span>
                 {paymentNotice === "cancelled" ? "Payment was cancelled." : "Payment was not completed."}{" "}
-                Nothing was charged. You can try again or choose cash on delivery.
+                Nothing was charged. You can try again.
               </span>
               <button
                 type="button"
@@ -442,14 +429,8 @@ export function CheckoutFlow({
 
           {activeStep === 3 ? (
             <PaymentStep
-              value={effectiveMethod}
               mayaEnabled={mayaEnabled}
-              disabled={pending}
               error={methodError}
-              onChange={(m) => {
-                setMethod(m);
-                setMethodError(undefined);
-              }}
             />
           ) : null}
 
@@ -457,12 +438,18 @@ export function CheckoutFlow({
             <ReviewStep
               items={items}
               details={details}
-              method={effectiveMethod}
+              method={method}
               shippingFeeCents={shippingFeeCents}
               subtotalCents={subtotalCents}
               registered={registered}
               onEdit={setStep}
             />
+          ) : null}
+
+          {activeStep === 4 && !mayaEnabled ? (
+            <p role="alert" className="rounded-md border border-danger px-3 py-2 text-sm text-danger">
+              Online payment is unavailable right now, please try again later.
+            </p>
           ) : null}
 
           {!nothingSelected ? (
@@ -486,11 +473,11 @@ export function CheckoutFlow({
                 <Button
                   size="lg"
                   loading={pending}
-                  disabled={blocked}
+                  disabled={blocked || !mayaEnabled}
                   icon={<Truck aria-hidden className="size-4" />}
                   onClick={placeOrder}
                 >
-                  {effectiveMethod === "maya" ? "Place order and pay" : "Place order"}
+                  Place order and pay
                 </Button>
               ) : (
                 <Button

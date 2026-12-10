@@ -161,7 +161,7 @@ describe("createOrder state and records (ORD-01..03, INV-02, INV-03)", () => {
     );
     expect(r.orderNumber).toMatch(/^PB-\d{6,}$/);
     expect(r.orderNumber).toBe("PB-000001");
-    expect(r.paymentMethod).toBe("cod");
+    expect(r.paymentMethod).toBe("maya");
     const o = await getOrder(db, r.orderId);
     expect(o.userId).toBe(u.id);
     expect(o.status).toBe("pending");

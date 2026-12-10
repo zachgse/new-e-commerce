@@ -13,7 +13,7 @@ export type {
   PaymentState,
 } from "./types";
 
-/** Provider for online payments, or null when Maya is not configured (COD only). */
+/** Provider for online payments, or null when Maya is not configured (online checkout is then unavailable). */
 export function getPaymentProvider(): PaymentProvider | null {
   return isMayaEnabled() ? mayaProvider : null;
 }

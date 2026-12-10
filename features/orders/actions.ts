@@ -27,7 +27,6 @@ import { afterCancel, invalidateOrderPages, invalidateStockCaches } from "./afte
 import { getOrderById } from "./repositories/order-repository";
 import {
   cancelOrder,
-  createOrder,
   reconcileMayaPayment,
   updateOrderStatus,
   updatePaymentStatus,
@@ -56,9 +55,9 @@ const RESUME_MAX_PER_ORDER = 10;
 
 /**
  * Place an order. Allowed for guests (anonymous session, D11).
- * COD creates the order now. Maya creates NO order and writes NOTHING here: it
- * validates the cart, starts a Maya checkout with signed metadata and returns the
- * payment URL. The order is created only after Maya confirms the payment
+ * Maya is the only payment method (COD removed for new orders, D4). Nothing is
+ * written here: it validates the cart, starts a Maya checkout with signed metadata
+ * and returns the payment URL. The order is created only after Maya confirms the payment
  * (finalizeMayaCheckout, via the webhook or the success-page sync).
  */
 export async function placeOrderAction(
@@ -69,21 +68,14 @@ export async function placeOrderAction(
     const parsed = parseInput(createOrderSchema, input);
     const config = { shippingFeeCents: toCents(getEnv().SHIPPING_FLAT_FEE) };
 
-    if (parsed.paymentMethod === "maya") {
-      const provider = getPaymentProvider();
-      if (!provider) {
-        throw new ValidationError("Online payment is not available right now.", {
-          paymentMethod: "Online payment is not available right now.",
-        });
-      }
-      const { redirectUrl } = await prepareMayaCheckout(db, user, parsed, config, provider);
-      return { redirectUrl };
+    const provider = getPaymentProvider();
+    if (!provider) {
+      throw new ValidationError("Online payment is not available right now.", {
+        paymentMethod: "Online payment is not available right now.",
+      });
     }
-
-    const result = await createOrder(db, user, parsed, config);
-    await invalidateStockCaches(result.orderId);
-    invalidateOrderPages(result.orderId);
-    return result;
+    const { redirectUrl } = await prepareMayaCheckout(db, user, parsed, config, provider);
+    return { redirectUrl };
   });
 }
 

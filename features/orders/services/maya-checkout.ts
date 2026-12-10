@@ -143,7 +143,7 @@ function verifyUnsafe(metadata: unknown): CheckoutPayload | null {
 // ------------------------------------------------------------ checkout click
 
 const START_FAILED =
-  "We could not start the Maya payment. Nothing was charged. Please try again or choose cash on delivery.";
+  "We could not start the Maya payment. Nothing was charged. Please try again.";
 
 /**
  * Maya "Checkout" click: validate the cart read-only (same rules and error format

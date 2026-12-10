@@ -136,7 +136,7 @@ export function MayaPaymentPending({
         <h1 className="text-3xl font-bold" role="status">
           Payment was not completed
         </h1>
-        <p className="text-ink-muted">Nothing was charged. You can try again or choose cash on delivery.</p>
+        <p className="text-ink-muted">Nothing was charged. You can try again.</p>
         <Link href="/checkout" className={buttonClasses()}>
           <ArrowLeft aria-hidden className="size-4" />
           Back to checkout

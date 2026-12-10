@@ -44,7 +44,7 @@ export async function proposalById(db: TestDb, id: string) {
   return row;
 }
 
-/** Place a COD order for the given lines through the real service (deducts stock). */
+/** Place a Maya order for the given lines through the real service (deducts stock). */
 export async function placeOrder(
   db: TestDb,
   lines: { productId: string; quantity: number }[],

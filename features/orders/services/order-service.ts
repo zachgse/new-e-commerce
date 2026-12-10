@@ -134,6 +134,10 @@ export function priceOrderLines(
 // ---------------------------------------------------------------- createOrder
 
 /**
+ * Shared transactional order creation. Not reachable from customer checkout:
+ * createOrderSchema accepts only "maya" and customer orders are created by
+ * finalizeMayaCheckout after a verified payment. Kept as the shared creation path
+ * used by tests.
  * Place an order (ORD-01..08, ORD-13, INV-02..05, D6).
  * One transaction: lock products -> validate -> insert order/items/history ->
  * guarded stock decrement. Any failure rolls back everything. Prices and totals

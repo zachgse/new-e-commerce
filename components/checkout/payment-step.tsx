@@ -1,78 +1,38 @@
 "use client";
 
-import { Banknote, CreditCard } from "lucide-react";
-import type { PaymentMethod } from "@/lib/domain/constants";
-import { cn } from "@/lib/utils/cn";
+import { CreditCard } from "lucide-react";
 
-const OPTIONS: Record<
-  PaymentMethod,
-  { label: string; description: string; icon: typeof Banknote }
-> = {
-  cod: {
-    label: "Cash on delivery",
-    description: "Pay in cash when your order arrives.",
-    icon: Banknote,
-  },
-  maya: {
-    label: "Maya (card / e-wallet)",
-    description: "You will be redirected to Maya to pay securely. Your order is held for 1 hour.",
-    icon: CreditCard,
-  },
-};
-
-/** Step 3. Maya is offered only when the server reports it is enabled. */
+/** Step 3. Maya (card / e-wallet) is the only payment method. */
 export function PaymentStep({
-  value,
   mayaEnabled,
-  disabled,
   error,
-  onChange,
 }: {
-  value: PaymentMethod;
   mayaEnabled: boolean;
-  disabled?: boolean;
   error?: string;
-  onChange: (method: PaymentMethod) => void;
 }) {
-  const methods: PaymentMethod[] = mayaEnabled ? ["cod", "maya"] : ["cod"];
   return (
-    <fieldset disabled={disabled} className="flex flex-col gap-3">
-      <legend className="sr-only">Payment method</legend>
-      {methods.map((m) => {
-        const { label, description, icon: Icon } = OPTIONS[m];
-        const selected = value === m;
-        return (
-          <label
-            key={m}
-            className={cn(
-              "flex cursor-pointer items-start gap-3 rounded-md border p-4 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60",
-              selected ? "border-brand bg-brand-50" : "border-line hover:bg-brand-50",
-            )}
-          >
-            <input
-              type="radio"
-              name="paymentMethod"
-              value={m}
-              checked={selected}
-              onChange={() => onChange(m)}
-              className="mt-1 accent-brand"
-            />
-            <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" />
-            <span>
-              <span className="block text-sm font-semibold">{label}</span>
-              <span className="block text-sm text-ink-muted">{description}</span>
+    <div className="flex flex-col gap-3">
+      {mayaEnabled ? (
+        <div className="flex items-start gap-3 rounded-md border border-brand bg-brand-50 p-4">
+          <CreditCard aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" />
+          <p>
+            <span className="block text-sm font-semibold">Maya (card / e-wallet)</span>
+            <span className="block text-sm text-ink-muted">
+              You will be redirected to Maya to pay securely. Your order is created once the
+              payment is confirmed.
             </span>
-          </label>
-        );
-      })}
-      {!mayaEnabled ? (
-        <p className="text-xs text-ink-muted">Online payment is not available right now.</p>
-      ) : null}
+          </p>
+        </div>
+      ) : (
+        <p role="alert" className="rounded-md border border-danger px-3 py-2 text-sm text-danger">
+          Online payment is unavailable right now, please try again later.
+        </p>
+      )}
       {error ? (
         <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       ) : null}
-    </fieldset>
+    </div>
   );
 }

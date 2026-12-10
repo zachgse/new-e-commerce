@@ -45,7 +45,8 @@ async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
   const paymentFailed = isMaya && order.paymentStatus === "failed";
 
   let heading = "Thank you! Your order is placed.";
-  let body = "We have received your order and will start preparing it soon. Pay in cash on delivery.";
+  let body = "We have received your order and will start preparing it soon.";
+  if (order.paymentMethod === "cod") body += " Pay in cash on delivery.";
   let Icon = CircleCheck;
   if (order.status === "cancelled" && isMaya && order.paymentStatus === "paid") {
     heading = "Payment received, but your items sold out";

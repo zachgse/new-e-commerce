@@ -5,7 +5,6 @@ import { z } from "zod";
 import {
   COURIERS,
   ORDER_STATUSES,
-  PAYMENT_METHODS,
   PAYMENT_STATUSES,
 } from "@/lib/domain/constants";
 
@@ -70,7 +69,8 @@ export const createOrderSchema = z
       .max(500, "Notes must be 500 characters or fewer.")
       .optional()
       .transform((v) => (v ? v : undefined)),
-    paymentMethod: z.enum(PAYMENT_METHODS, "Choose a payment method."),
+    // COD was removed for new orders (2026-12-10, D4); Maya is the only checkout method.
+    paymentMethod: z.literal("maya", "Online payment with Maya is the only available payment method."),
     idempotencyKey: z.uuid("Invalid checkout attempt id."),
   })
   .transform((v, ctx) => {

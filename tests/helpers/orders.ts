@@ -16,10 +16,15 @@ export function orderInput(
     items,
     shipping: { name: "Juan Dela Cruz", phone: "0917 123 4567", address: "123 Rizal Street, Manila" },
     contactEmail: "Juan@Example.com",
-    paymentMethod: "cod",
+    paymentMethod: "maya",
     idempotencyKey: randomUUID(),
     ...over,
   } as CreateOrderInput;
+}
+
+/** Turn an order into a legacy COD order (COD can no longer be chosen at checkout, but old rows stay valid). */
+export async function makeLegacyCod(db: TestDb, orderId: string) {
+  await db.update(orders).set({ paymentMethod: "cod" }).where(eq(orders.id, orderId));
 }
 
 export async function stockOf(db: TestDb, productId: string): Promise<number> {
