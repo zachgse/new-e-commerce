@@ -637,7 +637,7 @@ describe("business rules are re-checked at execution", () => {
   it("the COD tool rechecks the payment method at execution", async () => {
     const o = await bareOrder(db);
     const id = await propose("propose_set_cod_payment_status", { orders: [o.orderNumber], paymentStatus: "paid" });
-    await setOrder(o.id, { paymentMethod: "stripe" });
+    await setOrder(o.id, { paymentMethod: "maya" });
     const r = await confirm(id);
     expect(outcomes(r)).toEqual(["failed"]);
     expect(r.results[0].message).toMatch(/cash-on-delivery/i);
@@ -765,7 +765,7 @@ describe("cache hooks (run only for applied rows, never fail a row)", () => {
       orderChanged: () => {
         throw new Error("cache down");
       },
-      orderCancelled: async () => Promise.reject(new Error("stripe down")),
+      orderCancelled: async () => Promise.reject(new Error("cache down")),
     };
     const r1 = await confirm(await propose("propose_update_product", { items: [{ product: "chips", price: 11 }] }), undefined, boom);
     const r2 = await confirm(await propose("propose_create_category", { name: "Candy" }), undefined, boom);

@@ -5,12 +5,12 @@ import { useRouter } from "next/navigation";
 import { CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
-import { resumeStripePaymentAction } from "@/features/orders/actions";
+import { resumeMayaPaymentAction } from "@/features/orders/actions";
 
 /**
- * Resume an unpaid card order while its Stripe Checkout session is still open.
- * Rendered only when the server says the order is payable; the action
- * re-checks ownership and state, and payment is confirmed by the webhook.
+ * Resume an unpaid Maya order while its checkout is still open. Rendered only
+ * when the server says the order is payable; the action re-checks ownership,
+ * state and Maya itself, and payment is confirmed only by reconcileMayaPayment.
  */
 export function PayNowButton({ orderId }: { orderId: string }) {
   const router = useRouter();
@@ -19,7 +19,7 @@ export function PayNowButton({ orderId }: { orderId: string }) {
 
   function pay() {
     startTransition(async () => {
-      const res = await resumeStripePaymentAction({ orderId });
+      const res = await resumeMayaPaymentAction({ orderId });
       if (res.ok) {
         setRedirecting(true);
         window.location.assign(res.data.url);

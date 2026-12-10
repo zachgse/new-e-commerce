@@ -51,7 +51,7 @@ export type ConfirmHooks = {
   categoriesChanged(): void | Promise<void>;
   /** Order status or payment status changed (no cancel). */
   orderChanged(orderId: string): void | Promise<void>;
-  /** Order cancelled: restock caches + expire an open Stripe session. */
+  /** Order cancelled: restock caches and refresh order pages. */
   orderCancelled(orderId: string, result: CancelOrderResult): void | Promise<void>;
 };
 

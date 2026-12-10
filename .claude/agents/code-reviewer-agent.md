@@ -26,10 +26,10 @@ You are the **Code Reviewer** for Pasabuy, a Next.js 16 (App Router) + React 19 
 - Every mutating action/route verifies authentication **and** role on the server. UI hiding alone fails review.
 - Every server input is validated (zod or equivalent).
 - Customers can only reach their own orders. Users can't change their own role.
-- Secrets, admin SDKs, and Stripe are only in `server-only` modules, and nothing sensitive is in `NEXT_PUBLIC_*` vars.
+- Secrets, admin SDKs, and the Maya payment client are only in `server-only` modules, and nothing sensitive is in `NEXT_PUBLIC_*` vars.
 - Uploads: type and size are restricted, and user-supplied image URLs aren't trusted.
 - Errors don't leak stack traces or internals to the client.
-- Stripe webhooks verify the signature. Orders are never marked paid from client input.
+- Maya webhooks are unsigned, so they are only a trigger: payment state is always re-fetched from the Maya API with the secret key. Orders are never marked paid from client input.
 
 **Data integrity**
 - Prices and totals come from the server's trusted product data, not the client.

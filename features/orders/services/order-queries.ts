@@ -168,27 +168,28 @@ export async function quoteCart(db: Database, rawInput: QuoteCartInput): Promise
 }
 
 /**
- * The order a customer may still pay online ("Pay now"): owner only, Stripe,
- * pending, unpaid/failed, with a stored session. Anything else is NotFound
+ * The order a customer may still pay online ("Pay now"): owner only, Maya,
+ * pending, unpaid, with a stored checkout URL. Anything else is NotFound
  * (not the owner) or Conflict (no longer payable).
  */
-export async function getPayableStripeOrder(
+export async function getPayableMayaOrder(
   db: Database,
   userId: string,
   orderId: string,
-): Promise<{ orderId: string; sessionId: string }> {
+): Promise<{ orderId: string; url: string }> {
   if (!UUID_RE.test(orderId)) throw new NotFoundError();
   const order = await getOrderById(db, orderId);
   if (!order || order.userId !== userId) throw new NotFoundError();
   if (
-    order.paymentMethod !== "stripe" ||
+    order.paymentMethod !== "maya" ||
     order.status !== "pending" ||
-    (order.paymentStatus !== "unpaid" && order.paymentStatus !== "failed") ||
-    !order.stripeSessionId
+    order.paymentStatus !== "unpaid" ||
+    !order.mayaCheckoutId ||
+    !order.mayaCheckoutUrl
   ) {
     throw new ConflictError("This order can no longer be paid online.");
   }
-  return { orderId: order.id, sessionId: order.stripeSessionId };
+  return { orderId: order.id, url: order.mayaCheckoutUrl };
 }
 
 // -------------------------------------------------------------------- admin

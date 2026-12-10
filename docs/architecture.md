@@ -250,6 +250,15 @@ availability.
 
   Order/payment status                Separate fields
 
+  Online payment                      Maya Checkout (D4) behind the
+                                      `PaymentProvider` interface. Maya
+                                      webhooks are unsigned, so payment
+                                      state is only trusted after a
+                                      server-to-Maya fetch
+                                      (`reconcileMayaPayment`); webhook
+                                      and browser redirects only name an
+                                      order
+
   Inventory changes                   Server-side transactional operation
 
   Database provider                   Use the provider approved for the

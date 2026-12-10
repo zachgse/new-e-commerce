@@ -1,11 +1,18 @@
 import "server-only";
-import { isStripeEnabled, stripeProvider } from "./stripe-provider";
+import { isMayaEnabled, mayaProvider } from "./maya-provider";
 import type { PaymentProvider } from "./types";
 
-export { isStripeEnabled } from "./stripe-provider";
-export type { CheckoutOrder, CheckoutSession, CheckoutSessionState, PaymentProvider } from "./types";
+export { isMayaEnabled } from "./maya-provider";
+export { PAYMENT_CURRENCY } from "./types";
+export type {
+  CheckoutOrder,
+  CheckoutSession,
+  PaymentLookup,
+  PaymentProvider,
+  PaymentState,
+} from "./types";
 
-/** Provider for online payments, or null when Stripe is not configured. */
+/** Provider for online payments, or null when Maya is not configured (COD only). */
 export function getPaymentProvider(): PaymentProvider | null {
-  return isStripeEnabled() ? stripeProvider : null;
+  return isMayaEnabled() ? mayaProvider : null;
 }

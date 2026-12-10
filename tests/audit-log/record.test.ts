@@ -325,28 +325,33 @@ describe("user audit entries (AUDIT-01)", () => {
   });
 });
 
-// ------------------------------------------------- Stripe / system actors
+// ------------------------------------------------- Maya / system actors
 
 describe("system actors are never logged (AUDIT-01)", () => {
-  it("Stripe webhook handlers and expired-session cancel", async () => {
-    const { markOrderPaidByStripe, markOrderPaymentFailedByStripe, cancelExpiredStripeOrder } = await import(
-      "@/features/orders/services/order-service"
-    );
+  it("Maya reconciliation: paid, failed (cancel + restock) and expired (cancel + restock)", async () => {
+    const { reconcileMayaPayment } = await import("@/features/orders/services/order-service");
     const mk = async (suffix: string) => {
       const customer = await insertUser(db);
       const product = await insertProduct(db, { amount: "50.00", stock: 10 });
-      const r = await createOrder(asDb(db), customer, orderInput([{ productId: product.id, quantity: 2 }], { paymentMethod: "stripe" }), { shippingFeeCents: 0 });
-      const sessionId = `cs_audit_${suffix}`;
-      await db.update(orders).set({ stripeSessionId: sessionId }).where(eq(orders.id, r.orderId));
-      return { orderId: r.orderId, sessionId, product };
+      const r = await createOrder(asDb(db), customer, orderInput([{ productId: product.id, quantity: 2 }], { paymentMethod: "maya" }), { shippingFeeCents: 0 });
+      await db.update(orders).set({ mayaCheckoutId: `co_audit_${suffix}` }).where(eq(orders.id, r.orderId));
+      return { orderId: r.orderId, product };
     };
+    const provider = (state: unknown) => ({
+      name: "maya" as const,
+      createCheckoutSession: vi.fn(),
+      getPaymentState: vi.fn(async () => state),
+      getPaymentReference: vi.fn(),
+    });
     const a = await mk("a");
     const b = await mk("b");
     const c = await mk("c");
-    expect(await markOrderPaidByStripe(asDb(db), { ...a, amountTotalCents: 10000, currency: "php" }, { currency: "php" })).toBe("paid");
-    expect(await markOrderPaymentFailedByStripe(asDb(db), b)).toBe(true);
-    const r = await cancelExpiredStripeOrder(asDb(db), c);
-    expect(r).toMatchObject({ changed: true, stockRestored: true });
+    const paid = await reconcileMayaPayment(asDb(db), a.orderId, provider({ status: "paid", amountCents: 10000, currency: "PHP" }) as never);
+    expect(paid.outcome).toBe("paid");
+    const failed = await reconcileMayaPayment(asDb(db), b.orderId, provider({ status: "failed" }) as never);
+    expect(failed).toMatchObject({ outcome: "failed", changed: true, stockRestored: true });
+    const expired = await reconcileMayaPayment(asDb(db), c.orderId, provider({ status: "expired" }) as never);
+    expect(expired).toMatchObject({ outcome: "expired", changed: true, stockRestored: true });
     expect(await auditRows(db)).toHaveLength(0);
   });
 });

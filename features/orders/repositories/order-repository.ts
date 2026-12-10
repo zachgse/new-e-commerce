@@ -121,19 +121,6 @@ export async function lockOrder(tx: DbOrTx, orderId: string): Promise<Order | un
   return row;
 }
 
-export async function lockOrderByStripeSession(
-  tx: DbOrTx,
-  sessionId: string,
-): Promise<Order | undefined> {
-  const [row] = await tx
-    .select()
-    .from(orders)
-    .where(eq(orders.stripeSessionId, sessionId))
-    .limit(1)
-    .for("update");
-  return row;
-}
-
 export async function getOrderById(db: DbOrTx, orderId: string): Promise<Order | undefined> {
   const [row] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
   return row;
@@ -174,12 +161,34 @@ export async function setPaymentStatus(
   await tx.update(orders).set({ paymentStatus }).where(eq(orders.id, orderId));
 }
 
-export async function setStripeSessionId(
+/**
+ * Store the Maya checkout id and hosted payment URL (Maya has no "get checkout"
+ * API). Conditional: only the first writer wins (`maya_checkout_id IS NULL`), so a
+ * concurrent or retried submission can never overwrite the stored checkout.
+ * Returns true when THIS call stored it.
+ */
+export async function setMayaCheckout(
   db: DbOrTx,
   orderId: string,
-  sessionId: string,
-): Promise<void> {
-  await db.update(orders).set({ stripeSessionId: sessionId }).where(eq(orders.id, orderId));
+  checkoutId: string,
+  url: string,
+): Promise<boolean> {
+  const rows = await db
+    .update(orders)
+    .set({ mayaCheckoutId: checkoutId, mayaCheckoutUrl: url })
+    .where(and(eq(orders.id, orderId), sql`${orders.mayaCheckoutId} is null`))
+    .returning({ id: orders.id });
+  return rows.length === 1;
+}
+
+/** True when the order already has a history row with exactly this note. */
+export async function hasHistoryNote(tx: DbOrTx, orderId: string, note: string): Promise<boolean> {
+  const rows = await tx
+    .select({ id: orderStatusHistory.id })
+    .from(orderStatusHistory)
+    .where(and(eq(orderStatusHistory.orderId, orderId), eq(orderStatusHistory.note, note)))
+    .limit(1);
+  return rows.length > 0;
 }
 
 /**

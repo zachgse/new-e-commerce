@@ -4,7 +4,7 @@ import Link from "next/link";
 import { LoginLink } from "@/components/auth/login-link";
 import { notFound } from "next/navigation";
 import { CircleCheck, Clock, Receipt, ShoppingBag, TriangleAlert } from "lucide-react";
-import { AutoRefresh } from "@/components/orders/auto-refresh";
+import { MayaPaymentSync } from "@/components/orders/maya-payment-sync";
 import { buttonClasses } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ClearCartOnMount } from "@/components/checkout/clear-cart-on-mount";
@@ -33,28 +33,29 @@ async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
     throw err;
   }
 
-  // The browser landing here proves nothing about payment. Only the verified
-  // webhook (or an admin) sets payment_status = paid; we just display it.
-  const isStripe = order.paymentMethod === "stripe";
-  const processing = isStripe && order.paymentStatus === "unpaid" && order.status !== "cancelled";
-  const paymentFailed = isStripe && order.paymentStatus === "failed";
+  // The browser landing here proves nothing about payment. Only a server-to-Maya
+  // fetch (reconcileMayaPayment, run by <MayaPaymentSync/>, or the webhook) or an
+  // admin sets payment_status = paid; we just display it.
+  const isMaya = order.paymentMethod === "maya";
+  const processing = isMaya && order.paymentStatus === "unpaid" && order.status !== "cancelled";
+  const paymentFailed = isMaya && order.paymentStatus === "failed";
 
   let heading = "Thank you! Your order is placed.";
   let body = "We have received your order and will start preparing it soon. Pay in cash on delivery.";
   let Icon = CircleCheck;
   if (order.status === "cancelled") {
     heading = "This order was cancelled.";
-    body = "The items were returned to stock. If you paid by card, a refund will be arranged.";
+    body = "The items were returned to stock. If you already paid, a refund will be arranged.";
     Icon = TriangleAlert;
   } else if (processing) {
     heading = "Payment processing";
-    body = "We are waiting for Stripe to confirm your payment. This page updates automatically.";
+    body = "We are waiting for Maya to confirm your payment. This page updates automatically.";
     Icon = Clock;
   } else if (paymentFailed) {
     heading = "Your payment did not go through";
-    body = "The order is still held for you. Please contact us or place a new order.";
+    body = "The payment was not completed. Please contact us or place a new order.";
     Icon = TriangleAlert;
-  } else if (isStripe && order.paymentStatus === "paid") {
+  } else if (isMaya && order.paymentStatus === "paid") {
     body = "Your payment was received. We will start preparing your order soon.";
   }
 
@@ -65,7 +66,7 @@ async function Confirmation({ searchParams }: { searchParams: SearchParams }) {
   return (
     <div className="mx-auto flex max-w-xl flex-col items-center gap-4 text-center">
       {order.status !== "cancelled" ? <ClearCartOnMount productIds={productIds} /> : null}
-      {processing ? <AutoRefresh /> : null}
+      {processing && order.status === "pending" ? <MayaPaymentSync orderId={order.id} /> : null}
       <Icon aria-hidden className="size-16 text-brand" strokeWidth={1.5} />
       <h1 className="text-3xl font-bold" role="status">
         {heading}

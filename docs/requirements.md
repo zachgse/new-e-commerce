@@ -341,7 +341,9 @@ has exactly one category.
 
 The application must not treat an order as paid solely because the
 client reports a successful payment. Payment confirmation must come from
-a trusted payment process or an authorized administrative action.
+a trusted payment process or an authorized administrative action. For
+Maya (D4) the trusted process is a server-to-Maya fetch of the payment by
+order reference; webhook bodies and browser redirects are never trusted.
 
 ### 3.5 Inventory
 
@@ -399,7 +401,7 @@ not "advanced analytics" (§8).
 | AI-09 | A proposal must be confirmable only by the admin who created it, within 10 minutes, and only once. | Must | 2 |
 | AI-10 | Confirmed changes must run through the same services and rules as the admin forms (validation, status transitions, stock rules, cache invalidation). | Must | 2 |
 | AI-11 | Each proposal row must record the values it expects to find: the "from" value of every field it changes, plus stock and status. A row whose recorded values changed since the proposal must be refused, not applied. Fields the proposal does not change are never overwritten: they are written back only as checked under the same row lock, so a concurrent edit to them is kept and does not block the row. | Must | 2 |
-| AI-12 | Allowed writes: categories (create, edit, change status); products (create as inactive, edit price, stock, category, description, change status); orders (change status, cancel, payment status for COD orders only). User roles and status, Stripe payment status and images must not be writable. | Must | 2 |
+| AI-12 | Allowed writes: categories (create, edit, change status); products (create as inactive, edit price, stock, category, description, change status); orders (change status, cancel, payment status for COD orders only). User roles and status, Maya payment status and images must not be writable. | Must | 2 |
 | AI-13 | Batch proposals must allow at most 50 rows. The admin may exclude rows before confirming, and each row is applied independently with a per-row result. | Must | 2 |
 | AI-14 | When a reference matches more than one record, the assistant must ask the admin to choose and must not guess. | Must | 2 |
 | AI-15 | Every proposal, its confirmation and per-row results must be recorded in an audit table. | Must | 2 |

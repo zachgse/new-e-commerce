@@ -16,9 +16,15 @@ const envSchema = z.object({
     .string()
     .regex(/^\d+(\.\d{1,2})?$/, "must be a decimal amount")
     .default("0"),
-  STRIPE_SECRET_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
-  STRIPE_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
-  STRIPE_CURRENCY: z.preprocess(emptyToUndefined, z.string().default("php")),
+  // Maya Checkout (D4). Online payment is enabled iff both keys are set.
+  MAYA_PUBLIC_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  MAYA_SECRET_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  MAYA_API_BASE_URL: z.preprocess(
+    emptyToUndefined,
+    z.url().default("https://pg-sandbox.paymaya.com"),
+  ),
+  /** Comma-separated IPs allowed to call the Maya webhook. Empty = allow all (state is re-fetched from Maya). */
+  MAYA_WEBHOOK_ALLOWED_IPS: z.preprocess(emptyToUndefined, z.string().optional()),
   GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-flash-latest")),
 });

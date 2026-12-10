@@ -315,7 +315,7 @@ describe("getOrdersBreakdown (AI-04)", () => {
     await mk({ status: "pending", paymentMethod: "cod", paymentStatus: "unpaid" });
     await mk({ status: "pending", paymentMethod: "cod", paymentStatus: "unpaid" });
     await mk({ status: "delivered", paymentMethod: "cod", paymentStatus: "paid", totalAmount: "25.50", subtotal: "25.50" });
-    await mk({ status: "cancelled", paymentMethod: "stripe", paymentStatus: "refunded" });
+    await mk({ status: "cancelled", paymentMethod: "maya", paymentStatus: "refunded" });
     await insertOrder(db, c.id, { createdAt: Z("2024-03-30T04:00:00Z") }); // out of range
     const r = await getOrdersBreakdown(asDb(db), admin, { from: "2024-03-10", to: "2024-03-12" });
     expect(r.totalOrders).toBe(4);
@@ -328,7 +328,7 @@ describe("getOrdersBreakdown (AI-04)", () => {
     expect(r.byPayment).toEqual([
       { paymentMethod: "cod", paymentStatus: "paid", orders: 1, totalCents: 2550 },
       { paymentMethod: "cod", paymentStatus: "unpaid", orders: 2, totalCents: 2000 },
-      { paymentMethod: "stripe", paymentStatus: "refunded", orders: 1, totalCents: 1000 },
+      { paymentMethod: "maya", paymentStatus: "refunded", orders: 1, totalCents: 1000 },
     ]);
   });
 

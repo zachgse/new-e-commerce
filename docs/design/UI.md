@@ -143,7 +143,7 @@ Route: /checkout
 - Update item quantities.
 - Remove cart items.
 - Validate shipping information.
-- Redirect to Stripe Checkout.
+- Redirect to Maya Checkout (payment option "Maya (card / e-wallet)": redirected to Maya to pay securely, order held for 1 hour).
 
 ### 3.5 Order Tracking
 

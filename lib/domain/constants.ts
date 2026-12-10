@@ -26,7 +26,7 @@ export const PAYMENT_STATUSES = [
 ] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
-export const PAYMENT_METHODS = ["cod", "stripe"] as const;
+export const PAYMENT_METHODS = ["cod", "maya"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const PRODUCT_STATUSES = ["active", "inactive", "archived"] as const;

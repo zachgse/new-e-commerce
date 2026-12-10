@@ -6,7 +6,7 @@ import { headers } from "next/headers";
 import { requireAdmin, requireUser } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { toCents } from "@/lib/domain/money";
-import { ConflictError, RateLimitedError, ValidationError } from "@/lib/errors";
+import { ConflictError, NotFoundError, RateLimitedError, ValidationError } from "@/lib/errors";
 import { clientIpFrom, consumeRateLimit } from "@/lib/rate-limit";
 import { runAction, parseInput } from "@/lib/actions/run-action";
 import type { ActionResult } from "@/lib/actions/result";
@@ -16,37 +16,44 @@ import {
   cancelOrderSchema,
   createOrderSchema,
   guestLookupSchema,
+  orderIdSchema,
   quoteCartSchema,
   resumePaymentSchema,
   updateOrderStatusSchema,
   updatePaymentStatusSchema,
 } from "./schemas";
 import { afterCancel, invalidateOrderPages, invalidateStockCaches } from "./after-write";
-import { getItemsForOrder, getOrderById, setStripeSessionId } from "./repositories/order-repository";
+import { getItemsForOrder, getOrderById, setMayaCheckout } from "./repositories/order-repository";
 import {
   cancelOrder,
   createOrder,
+  reconcileMayaPayment,
   updateOrderStatus,
   updatePaymentStatus,
 } from "./services/order-service";
-import { getPayableStripeOrder, lookupGuestOrder, quoteCart } from "./services/order-queries";
+import { getPayableMayaOrder, lookupGuestOrder, quoteCart } from "./services/order-queries";
 import type {
   CancelOrderResult,
   CartQuote,
   OrderDetailDto,
   PlaceOrderActionResult,
   ResumePaymentResult,
+  SyncPaymentResult,
 } from "./types";
 
 const LOOKUP_WINDOW_MS = 10 * 60 * 1000;
 const LOOKUP_MAX_PER_IP = 10;
 const LOOKUP_MAX_PER_ORDER = 5;
+const SYNC_WINDOW_MS = 60 * 1000;
+const SYNC_MAX_PER_ORDER = 20;
+const RESUME_MAX_PER_ORDER = 10;
 
 // ------------------------------------------------------------------ customer
 
 /**
- * Place an order. Allowed for guests (anonymous session, D11). For Stripe the
- * result carries `redirectUrl`; the order stays unpaid until the webhook runs.
+ * Place an order. Allowed for guests (anonymous session, D11). For Maya the
+ * result carries `redirectUrl`; the order stays unpaid until Maya confirms it
+ * (webhook or return-path sync, both via reconcileMayaPayment).
  */
 export async function placeOrderAction(
   input: unknown,
@@ -55,10 +62,10 @@ export async function placeOrderAction(
     const user = await requireUser();
     const parsed = parseInput(createOrderSchema, input);
 
-    const provider = parsed.paymentMethod === "stripe" ? getPaymentProvider() : null;
-    if (parsed.paymentMethod === "stripe" && !provider) {
-      throw new ValidationError("Card payment is not available right now.", {
-        paymentMethod: "Card payment is not available right now.",
+    const provider = parsed.paymentMethod === "maya" ? getPaymentProvider() : null;
+    if (parsed.paymentMethod === "maya" && !provider) {
+      throw new ValidationError("Online payment is not available right now.", {
+        paymentMethod: "Online payment is not available right now.",
       });
     }
 
@@ -75,7 +82,14 @@ export async function placeOrderAction(
       return result; // retry of an order that is already paid/cancelled
     }
 
-    let sessionId: string | undefined;
+    // Maya has no idempotency key: never create a second checkout for the same order
+    // (retry / double submit). Reuse the stored one even if it is past its life; reconcile
+    // will cancel the order and the customer starts over.
+    if (order.mayaCheckoutId && order.mayaCheckoutUrl) {
+      return { ...result, redirectUrl: order.mayaCheckoutUrl };
+    }
+
+    let checkoutId: string | undefined;
     try {
       const items = await getItemsForOrder(db, order.id);
       const session = await provider.createCheckoutSession({
@@ -90,13 +104,24 @@ export async function placeOrderAction(
           quantity: i.quantity,
         })),
       });
-      sessionId = session.sessionId;
-      await setStripeSessionId(db, order.id, session.sessionId);
-      return { ...result, redirectUrl: session.url };
+      checkoutId = session.checkoutId;
+      if (await setMayaCheckout(db, order.id, session.checkoutId, session.url)) {
+        return { ...result, redirectUrl: session.url };
+      }
+      // Lost a race with a concurrent submission that stored its checkout first. Hand out
+      // the WINNER's URL only; the order stays valid, so do not cancel it.
+      console.warn("[checkout] discarding duplicate Maya checkout", {
+        orderId: order.id,
+        losingCheckoutId: session.checkoutId,
+      });
+      const winner = await getOrderById(db, order.id);
+      if (!winner?.mayaCheckoutUrl) throw new Error("Stored Maya checkout missing after race");
+      return { ...result, redirectUrl: winner.mayaCheckoutUrl };
     } catch (err) {
-      // Never leave an unpayable Stripe order holding stock: cancel + restock.
-      console.error("[checkout] could not start Stripe session", err);
-      if (sessionId) await provider.expireCheckoutSession(sessionId);
+      // Never leave an unpayable Maya order holding stock: cancel + restock.
+      // If Maya created a checkout but we failed to store it, a later payment is still
+      // matched by order id (reconcile) and flagged for refund; log the id for support.
+      console.error("[checkout] could not start Maya checkout", { orderId: order.id, checkoutId }, err);
       const cancelled = await cancelOrder(
         db,
         { id: null, role: "system" },
@@ -105,7 +130,7 @@ export async function placeOrderAction(
       );
       await afterCancel(order.id, cancelled);
       throw new ConflictError(
-        "We could not start the card payment. Nothing was charged. Please try again or choose cash on delivery.",
+        "We could not start the Maya payment. Nothing was charged. Please try again or choose cash on delivery.",
       );
     }
   });
@@ -151,25 +176,76 @@ export async function quoteCartAction(input: unknown): Promise<ActionResult<Cart
 }
 
 /**
- * "Pay now": return the URL of the order's still-open Stripe Checkout session.
- * The order is never marked paid here; only the verified webhook does that.
+ * Return-path reconciliation. Webhooks cannot reach localhost and may be late, so
+ * the success/order pages call this on load. The caller (owner or admin) only
+ * names an order; the state always comes from a server-to-Maya fetch, so the
+ * browser proves nothing. Rate limited per user and order.
  */
-export async function resumeStripePaymentAction(
+export async function syncMayaPaymentAction(
+  input: unknown,
+): Promise<ActionResult<SyncPaymentResult>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    const { orderId } = parseInput(orderIdSchema, input);
+    const order = await getOrderById(db, orderId);
+    if (!order || (user.role !== "admin" && order.userId !== user.id)) throw new NotFoundError(); // AUTH-04
+    if (!consumeRateLimit(`maya-sync:${user.id}:${orderId}`, SYNC_MAX_PER_ORDER, SYNC_WINDOW_MS)) {
+      throw new RateLimitedError();
+    }
+
+    const result = await reconcileMayaPayment(db, orderId);
+    if (result.stockRestored) await invalidateStockCaches(orderId);
+    if (result.changed) invalidateOrderPages(orderId);
+
+    const fresh = (await getOrderById(db, orderId)) ?? order;
+    return {
+      orderId,
+      outcome: result.outcome,
+      changed: result.changed,
+      paymentStatus: fresh.paymentStatus as SyncPaymentResult["paymentStatus"],
+      orderStatus: fresh.status as SyncPaymentResult["orderStatus"],
+    };
+  });
+}
+
+/**
+ * "Pay now": reconcile with Maya first, then return the stored checkout URL only
+ * if Maya still says the checkout is open. The order is never marked paid on the
+ * client's word; reconcileMayaPayment decides.
+ */
+export async function resumeMayaPaymentAction(
   input: unknown,
 ): Promise<ActionResult<ResumePaymentResult>> {
   return runAction(async () => {
     const user = await requireUser();
     const { orderId } = parseInput(resumePaymentSchema, input);
     const provider = getPaymentProvider();
-    if (!provider) throw new ValidationError("Card payment is not available right now.");
-    const { sessionId } = await getPayableStripeOrder(db, user.id, orderId);
-    const session = await provider.getCheckoutSession(sessionId);
-    if (session.status === "open") return { url: session.url };
-    throw new ConflictError(
-      session.status === "complete"
-        ? "Your payment is being confirmed. Please refresh this page in a moment."
-        : "This payment session has expired and the order will be cancelled. Please place a new order.",
-    );
+    if (!provider) throw new ValidationError("Online payment is not available right now.");
+    if (!consumeRateLimit(`maya-resume:${user.id}:${orderId}`, RESUME_MAX_PER_ORDER, SYNC_WINDOW_MS)) {
+      throw new RateLimitedError();
+    }
+    const { url } = await getPayableMayaOrder(db, user.id, orderId);
+
+    const result = await reconcileMayaPayment(db, orderId, provider);
+    if (result.stockRestored) await invalidateStockCaches(orderId);
+    if (result.changed) invalidateOrderPages(orderId);
+
+    if (result.outcome === "open") return { url };
+    switch (result.outcome) {
+      case "paid":
+      case "already_paid":
+      case "settled":
+      case "amount_mismatch":
+        throw new ConflictError("Your payment is being confirmed. Please refresh this page in a moment.");
+      case "failed":
+        throw new ConflictError(
+          "The payment did not go through, so the order was cancelled and the items released. Please place a new order.",
+        );
+      default:
+        throw new ConflictError(
+          "This payment session has expired and the order was cancelled. Please place a new order.",
+        );
+    }
   });
 }
 

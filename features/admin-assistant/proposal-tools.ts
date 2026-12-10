@@ -637,7 +637,7 @@ const setCodPaymentArgs = z.object({ orders: orderNumbers, paymentStatus: z.enum
 export const proposeSetCodPaymentStatus = defineProposalTool<z.infer<typeof setCodPaymentArgs>>({
   name: "propose_set_cod_payment_status",
   kind: "set_cod_payment_status",
-  description: `Propose changing the payment status of cash-on-delivery (COD) orders only, e.g. mark as paid. Card (Stripe) orders cannot be changed here. Allowed moves: unpaid -> paid | failed, failed -> paid | unpaid, paid -> refunded | partially_refunded, partially_refunded -> refunded. ${NOTE_AMBIGUITY}`,
+  description: `Propose changing the payment status of cash-on-delivery (COD) orders only, e.g. mark as paid. Maya (online payment) orders cannot be changed here. Allowed moves: unpaid -> paid | failed, failed -> paid | unpaid, paid -> refunded | partially_refunded, partially_refunded -> refunded. ${NOTE_AMBIGUITY}`,
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -652,7 +652,7 @@ export const proposeSetCodPaymentStatus = defineProposalTool<z.infer<typeof setC
     const notCod = found.filter((o) => o.paymentMethod !== "cod");
     if (notCod.length) {
       fail(
-        `Only COD orders can be changed here. Card orders: ${listIds(notCod.map((o) => o.orderNumber))}. Nothing was proposed.`,
+        `Only COD orders can be changed here. Maya orders: ${listIds(notCod.map((o) => o.orderNumber))}. Nothing was proposed.`,
       );
     }
     const bad = found.filter(

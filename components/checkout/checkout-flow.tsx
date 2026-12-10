@@ -65,13 +65,13 @@ const STEP_TITLES = [
 ] as const;
 
 export function CheckoutFlow({
-  stripeEnabled,
+  mayaEnabled,
   shippingFeeCents,
   hasSession,
   registered,
   prefill,
 }: {
-  stripeEnabled: boolean;
+  mayaEnabled: boolean;
   shippingFeeCents: number;
   /** A session (guest or registered) already exists. */
   hasSession: boolean;
@@ -112,7 +112,7 @@ export function CheckoutFlow({
 
   const [priceNotice, setPriceNotice] = useState<string | null>(null);
 
-  // Coming back from Stripe via the back button restores this page from the
+  // Coming back from Maya via the back button restores this page from the
   // bfcache with the "redirecting" screen; show the form again.
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => {
@@ -197,7 +197,7 @@ export function CheckoutFlow({
   if (nothingSelected && step !== 1) setStep(1);
   const activeStep = nothingSelected ? 1 : step;
   const blocked = items.some((i) => lineProblem(i, limits[i.productId]) !== null);
-  const effectiveMethod: PaymentMethod = method === "stripe" && !stripeEnabled ? "cod" : method;
+  const effectiveMethod: PaymentMethod = method === "maya" && !mayaEnabled ? "cod" : method;
 
   function patchDetails(patch: Partial<CheckoutDetailsState>) {
     setDetails((d) => ({ ...d, ...patch }));
@@ -281,7 +281,7 @@ export function CheckoutFlow({
       if (res.ok) {
         setRedirecting(true);
         if (res.data.redirectUrl) {
-          // Stripe: keep the cart and attempt key until payment completes, so
+          // Maya: keep the cart and attempt key until payment completes, so
           // coming back (cancel/back button) can resume the same order. The
           // success page clears the cart.
           window.location.assign(res.data.redirectUrl);
@@ -341,7 +341,7 @@ export function CheckoutFlow({
       <div role="status" className="flex flex-col items-center gap-3 py-24 text-center">
         <Spinner className="size-8 text-brand" label="Redirecting" />
         <p className="text-lg font-semibold">
-          {effectiveMethod === "stripe" ? "Taking you to secure payment..." : "Order placed. One moment..."}
+          {effectiveMethod === "maya" ? "Taking you to secure payment..." : "Order placed. One moment..."}
         </p>
       </div>
     );
@@ -420,7 +420,7 @@ export function CheckoutFlow({
           {activeStep === 3 ? (
             <PaymentStep
               value={effectiveMethod}
-              stripeEnabled={stripeEnabled}
+              mayaEnabled={mayaEnabled}
               disabled={pending}
               error={methodError}
               onChange={(m) => {
@@ -467,7 +467,7 @@ export function CheckoutFlow({
                   icon={<Truck aria-hidden className="size-4" />}
                   onClick={placeOrder}
                 >
-                  {effectiveMethod === "stripe" ? "Place order and pay" : "Place order"}
+                  {effectiveMethod === "maya" ? "Place order and pay" : "Place order"}
                 </Button>
               ) : (
                 <Button

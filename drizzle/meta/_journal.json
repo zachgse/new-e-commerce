@@ -29,6 +29,13 @@
       "when": 1796480792160,
       "tag": "0003_many_storm",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796902011919,
+      "tag": "0004_switch_to_maya",
+      "breakpoints": true
     }
   ]
 }

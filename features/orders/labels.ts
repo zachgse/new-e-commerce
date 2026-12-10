@@ -37,5 +37,5 @@ export const PAYMENT_STATUS_TONE: Record<PaymentStatus, StatusTone> = {
 
 export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   cod: "Cash on delivery",
-  stripe: "Card (Stripe)",
+  maya: "Maya (card / e-wallet)",
 };

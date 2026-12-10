@@ -371,7 +371,7 @@ Where this section differs from sections 3-8, **this section wins**.
 | `sessions`, `accounts`, `verifications` | New Better Auth tables (exact fields of better-auth 1.7.29). Customer sign-in is OAuth-only (Google, Facebook): `accounts` rows hold the OAuth provider links (`provider_id` google/facebook, `account_id`, tokens). `accounts.password` is used only for admin credential rows (`provider_id = 'credential'`, see 9.2.1); customers have no password. Admin bootstrapping: `scripts/seed.ts` inserts a plain `users` row (role admin) for `SEED_ADMIN_EMAIL` and, when `SEED_ADMIN_PASSWORD` is set, upserts the admin credential account row (9.2.1); the Google account links on that user's first Google sign-in because the email matches (trusted-provider account linking). No schema change. Sessions/accounts cascade on user delete. | D3 |
 | `products` | Added `slug` (unique) for `/products/[slug]`; non-empty CHECK on `name`; index on `lower(name)` and `created_at`. The `category` varchar was replaced by required FK `category_id` -> `categories.id` (`ON DELETE RESTRICT`, index `products_category_id_idx`); the old `products_category_idx` and `products_category_check` were removed (migration `0001_add_categories`). | PROD-, UI, D9 |
 | `categories` | New table, see 9.6. | D9 |
-| `orders` | Added `contact_email` (guest lookup), `payment_method` (`cod`\|`stripe`), `stripe_session_id` (nullable, unique), `stock_deducted` (bool), `stock_restored_at` (nullable timestamptz), `idempotency_key` (nullable, unique per `user_id`). | D4, D6, D11, INV-06/07 |
+| `orders` | Added `contact_email` (guest lookup), `payment_method` (`cod`\|`maya`), `maya_checkout_id` (nullable, unique), `maya_checkout_url` (nullable; hosted payment URL kept for "Pay now" because Maya has no get-checkout API; migration `0004_switch_to_maya` renamed `maya_checkout_id` and converted `stripe` rows to `maya`), `stock_deducted` (bool), `stock_restored_at` (nullable timestamptz), `idempotency_key` (nullable, unique per `user_id`). | D4, D6, D11, INV-06/07 |
 | `order_status_history` | New: `id, order_id, status, note, changed_by (nullable FK users, SET NULL), created_at`; index on `order_id`. Needed for the order status timeline. | UI.md |
 | `admin_assistant_actions` | New: persisted proposals and audit trail for the admin AI assistant, see 9.7. Migration `0002_far_bedlam`. | D14, AI-08/09/11/13/15 |
 | `admin_audit_logs` | New: append-only log of admin write actions, see 9.8. Migration `0003_many_storm`. | D15, AUDIT-01..06 |
@@ -411,7 +411,7 @@ unset) and never logs the password. Plaintext passwords are never stored.
     `categories(id)` `ON DELETE RESTRICT`.
 -   `categories`: unique `lower(name)`; unique `slug`; non-empty name;
     status in (`active`,`inactive`,`archived`).
--   `orders`: unique `order_number`, unique `stripe_session_id`, unique
+-   `orders`: unique `order_number`, unique `maya_checkout_id`, unique
     `(user_id, idempotency_key)`; status/payment_status/payment_method in the
     constants sets; all money `>= 0`;
     `total_amount = subtotal + shipping_fee - discount_amount`;
@@ -428,7 +428,7 @@ Order status transitions are not enforced by the DB; services use
 `users(email)` unique; `categories(lower(name))` unique, `(slug)` unique, `(status)`;
 `products(slug)` unique, `(category_id)`, `(status)`,
 `(lower(name))`, `(created_at)`; `orders(order_number)` unique,
-`(stripe_session_id)` unique, `(user_id, idempotency_key)` unique,
+`(maya_checkout_id)` unique, `(user_id, idempotency_key)` unique,
 `(user_id)`, `(status)`, `(created_at)`, `(contact_email)`;
 `order_items(order_id)`, `(product_id)`; `order_status_history(order_id)`;
 `sessions(token)` unique, `(user_id)`; `accounts(user_id)`,

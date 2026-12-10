@@ -2,11 +2,9 @@ import "server-only";
 import { revalidatePath, updateTag } from "next/cache";
 import { db } from "@/lib/db/client";
 import { categoriesTag, productTag, productsTag } from "@/features/products/cache";
-import { getPaymentProvider } from "@/features/payments";
-import { getOrderById, getProductSlugsForOrder } from "./repositories/order-repository";
+import { getProductSlugsForOrder } from "./repositories/order-repository";
 
-// Side effects that follow an order write (cache invalidation, expiring an open
-// Stripe session). Shared by the order server actions and the admin assistant's
+// Side effects that follow an order write (cache invalidation). Shared by the order server actions and the admin assistant's
 // confirm action. Call only from a server action (updateTag requires one).
 
 /** Stock changed: expire catalog caches so the storefront shows real stock. */
@@ -24,17 +22,16 @@ export function invalidateOrderPages(orderId: string): void {
   revalidatePath("/admin");
 }
 
-/** After a cancel: stop a still-open Stripe session so it can't be paid later. */
+/**
+ * After a cancel: expire the catalog caches if stock came back and refresh order
+ * pages. Maya has no API to cancel an unpaid checkout, so there is nothing to
+ * expire at the provider; a late payment is caught by reconcileMayaPayment and
+ * flagged on the order for an admin refund.
+ */
 export async function afterCancel(
   orderId: string,
   result: { changed: boolean; stockRestored: boolean },
 ): Promise<void> {
   if (result.stockRestored) await invalidateStockCaches(orderId);
-  if (result.changed) {
-    const order = await getOrderById(db, orderId);
-    if (order?.paymentMethod === "stripe" && order.paymentStatus === "unpaid" && order.stripeSessionId) {
-      await getPaymentProvider()?.expireCheckoutSession(order.stripeSessionId);
-    }
-  }
   invalidateOrderPages(orderId);
 }

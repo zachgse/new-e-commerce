@@ -221,7 +221,9 @@ export const orders = pgTable(
       .notNull()
       .default("unpaid"),
     paymentMethod: varchar("payment_method", { length: 20 }).notNull(),
-    stripeSessionId: text("stripe_session_id"),
+    mayaCheckoutId: text("maya_checkout_id"),
+    // Hosted payment URL; Maya has no "get checkout" API, so we keep it for "Pay now".
+    mayaCheckoutUrl: text("maya_checkout_url"),
     subtotal: money("subtotal").notNull(),
     shippingFee: money("shipping_fee").notNull().default("0"),
     discountAmount: money("discount_amount").notNull().default("0"),
@@ -240,7 +242,7 @@ export const orders = pgTable(
   },
   (t) => [
     uniqueIndex("orders_order_number_unique").on(t.orderNumber),
-    uniqueIndex("orders_stripe_session_id_unique").on(t.stripeSessionId),
+    uniqueIndex("orders_maya_checkout_id_unique").on(t.mayaCheckoutId),
     uniqueIndex("orders_user_idempotency_unique").on(
       t.userId,
       t.idempotencyKey,

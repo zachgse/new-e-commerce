@@ -1,6 +1,6 @@
 // Allowed MANUAL (admin) payment status transitions. Pure module.
-// Stripe webhook updates are handled separately (unpaid|failed -> paid,
-// unpaid -> failed) and are idempotent.
+// Maya payment updates come only from reconcileMayaPayment (unpaid|failed ->
+// paid, unpaid -> failed) and are idempotent.
 import type { PaymentStatus } from "@/lib/domain/constants";
 
 export const PAYMENT_STATUS_TRANSITIONS: Readonly<

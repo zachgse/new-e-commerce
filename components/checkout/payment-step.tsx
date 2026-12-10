@@ -13,28 +13,28 @@ const OPTIONS: Record<
     description: "Pay in cash when your order arrives.",
     icon: Banknote,
   },
-  stripe: {
-    label: "Card (Stripe)",
-    description: "You will be redirected to Stripe to pay securely. Your order is held for 30 minutes.",
+  maya: {
+    label: "Maya (card / e-wallet)",
+    description: "You will be redirected to Maya to pay securely. Your order is held for 1 hour.",
     icon: CreditCard,
   },
 };
 
-/** Step 3. Card payment is offered only when the server reports Stripe is enabled. */
+/** Step 3. Maya is offered only when the server reports it is enabled. */
 export function PaymentStep({
   value,
-  stripeEnabled,
+  mayaEnabled,
   disabled,
   error,
   onChange,
 }: {
   value: PaymentMethod;
-  stripeEnabled: boolean;
+  mayaEnabled: boolean;
   disabled?: boolean;
   error?: string;
   onChange: (method: PaymentMethod) => void;
 }) {
-  const methods: PaymentMethod[] = stripeEnabled ? ["cod", "stripe"] : ["cod"];
+  const methods: PaymentMethod[] = mayaEnabled ? ["cod", "maya"] : ["cod"];
   return (
     <fieldset disabled={disabled} className="flex flex-col gap-3">
       <legend className="sr-only">Payment method</legend>
@@ -65,8 +65,8 @@ export function PaymentStep({
           </label>
         );
       })}
-      {!stripeEnabled ? (
-        <p className="text-xs text-ink-muted">Card payment is not available right now.</p>
+      {!mayaEnabled ? (
+        <p className="text-xs text-ink-muted">Online payment is not available right now.</p>
       ) : null}
       {error ? (
         <p role="alert" className="text-xs text-danger">

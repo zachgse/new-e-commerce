@@ -2,12 +2,13 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CancelOrderButton } from "@/components/orders/cancel-order-button";
+import { MayaPaymentSync } from "@/components/orders/maya-payment-sync";
 import { PayNowButton } from "@/components/orders/pay-now-button";
 import { OrderDetailView } from "@/components/orders/order-detail-view";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getOrderDetail } from "@/features/orders/services/order-queries";
-import { isStripeEnabled } from "@/features/payments";
+import { isMayaEnabled } from "@/features/payments";
 import { requireUserPage } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { NotFoundError } from "@/lib/errors";
@@ -26,24 +27,29 @@ async function Order({ params }: { params: Params }) {
     if (err instanceof NotFoundError) notFound(); // never reveal whether it exists
     throw err;
   }
-  const canPay =
-    !order.viewerIsAdmin &&
-    isStripeEnabled() &&
-    order.paymentMethod === "stripe" &&
+  // An unpaid Maya order is re-checked with Maya once on load (owner or admin);
+  // the browser landing here proves nothing, the server-to-Maya fetch decides.
+  const awaitingMaya =
+    isMayaEnabled() &&
+    order.paymentMethod === "maya" &&
     order.status === "pending" &&
-    (order.paymentStatus === "unpaid" || order.paymentStatus === "failed");
+    order.paymentStatus === "unpaid";
+  const canPay = awaitingMaya && !order.viewerIsAdmin;
   return (
-    <OrderDetailView
-      order={order}
-      actions={
-        canPay || order.customerCanCancel ? (
-          <div className="flex flex-wrap gap-2">
-            {canPay ? <PayNowButton orderId={order.id} /> : null}
-            {order.customerCanCancel ? <CancelOrderButton orderId={order.id} /> : null}
-          </div>
-        ) : null
-      }
-    />
+    <>
+      {awaitingMaya ? <MayaPaymentSync orderId={order.id} maxTries={1} /> : null}
+      <OrderDetailView
+        order={order}
+        actions={
+          canPay || order.customerCanCancel ? (
+            <div className="flex flex-wrap gap-2">
+              {canPay ? <PayNowButton orderId={order.id} /> : null}
+              {order.customerCanCancel ? <CancelOrderButton orderId={order.id} /> : null}
+            </div>
+          ) : null
+        }
+      />
+    </>
   );
 }
 

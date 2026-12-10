@@ -88,8 +88,32 @@ export type PlaceOrderResult = {
   paymentMethod: PaymentMethod;
 };
 
+/** What reconcileMayaPayment decided for an order. */
+export type MayaReconcileOutcome =
+  | "paid"
+  | "already_paid"
+  | "amount_mismatch"
+  /** Order was already paid; Maya holds extra successful payments and a refund note was added. */
+  | "duplicate_payment"
+  | "open"
+  | "failed"
+  | "expired"
+  /** Not a Maya order, no checkout yet, provider off, or the order moved on meanwhile. */
+  | "ignored"
+  /** Payment status is already settled (paid/refunded/...); Maya was not asked. */
+  | "settled";
+
+/** Result of the Maya return-path sync (state always comes from Maya, never the browser). */
+export type SyncPaymentResult = {
+  orderId: string;
+  outcome: MayaReconcileOutcome;
+  changed: boolean;
+  paymentStatus: PaymentStatus;
+  orderStatus: OrderStatus;
+};
+
 export type PlaceOrderActionResult = PlaceOrderResult & {
-  /** Present for Stripe orders: redirect the browser here to pay. */
+  /** Present for Maya orders: redirect the browser here to pay. */
   redirectUrl?: string;
 };
 

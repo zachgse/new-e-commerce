@@ -204,7 +204,7 @@ describe("streaming (AI-05)", () => {
     expect(JSON.stringify(h.generate.mock.calls[1][0].contents)).toContain("PB-000001");
   });
 
-  it("the 7 read + 9 propose tools are declared to Gemini (nothing for users, roles, Stripe payments or images)", async () => {
+  it("the 7 read + 9 propose tools are declared to Gemini (nothing for users, roles, Maya payments or images)", async () => {
     await (await post(body)).text();
     const cfg = h.generate.mock.calls[0][0];
     expect(cfg.model).toBe("gm");
@@ -231,8 +231,8 @@ describe("streaming (AI-05)", () => {
       ].sort(),
     );
     expect(names).toHaveLength(16);
-    // AI-12: no tool for users/roles, Stripe payment status or images; every write is a proposal.
-    for (const n of names) expect(n).not.toMatch(/user|role|stripe|image|refund|delete|sql/);
+    // AI-12: no tool for users/roles, Maya payment status or images; every write is a proposal.
+    for (const n of names) expect(n).not.toMatch(/user|role|maya|stripe|image|refund|delete|sql/);
     for (const n of names.filter((x) => !/^(find_|list_|low_|orders_|sales_|top_)/.test(x))) {
       expect(n.startsWith("propose_")).toBe(true);
     }

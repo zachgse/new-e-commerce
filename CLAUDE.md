@@ -43,18 +43,18 @@ TEST_DATABASE_URL=postgres://pasabuy:pasabuy@localhost:5432/pasabuy_test npm tes
 
 ## Architecture
 
-**Current state:** the storefront (catalog, search, cart, checkout, order tracking, guest order lookup), the admin dashboard (KPIs, products, categories, orders, users), auth, Stripe + COD payments, image storage, and a Gemini-backed shopping assistant are all implemented. Start from the code map below, then read only the files your task touches.
+**Current state:** the storefront (catalog, search, cart, checkout, order tracking, guest order lookup), the admin dashboard (KPIs, products, categories, orders, users), auth, Maya + COD payments, image storage, and a Gemini-backed shopping assistant are all implemented. Start from the code map below, then read only the files your task touches.
 
 ### Code map
 
 | Path | What lives there |
 |---|---|
 | `app/` | Routes only, kept thin: storefront (`page.tsx`, `products/`, `checkout/`, `orders/` incl. `orders/lookup`), `(auth)/` (`admin-login`, `signup`), `admin/` (dashboard, `products`, `categories`, `orders`, `users`) |
-| `app/api/` | Route handlers: `auth/[...all]` (Better Auth), `stripe/webhook`, `products/search`, `assistant` (streaming, rate-limited) |
+| `app/api/` | Route handlers: `auth/[...all]` (Better Auth), `maya/webhook` (unsigned: only names an order, state is re-fetched from Maya), `products/search`, `assistant` (streaming, rate-limited) |
 | `app/media/[...path]` | Serves locally stored uploads |
 | `features/<domain>/` | Business logic per domain: `products` (storefront `services/catalog-service` + `repositories/`; `admin/` subfolder for admin CRUD), `categories`, `orders`, `users`, `payments`, `assistant`. Usual files: `actions.ts` (server actions) → `service.ts` (rules) → `repository.ts` (Drizzle queries), plus `schemas.ts` (zod) and `types.ts` |
-| `features/orders/services/order-service.ts` | The core transaction: `createOrder`, `cancelOrder`, `updateOrderStatus`, `updatePaymentStatus`, and the Stripe paid/failed/expired handlers. `order-queries.ts` holds reads; `order-reports.ts` feeds the dashboard |
-| `features/payments/` | `getPaymentProvider()` returns the Stripe provider, or `null` when Stripe isn't configured (COD only). `webhook.ts` handles Stripe events |
+| `features/orders/services/order-service.ts` | The core transaction: `createOrder`, `cancelOrder`, `updateOrderStatus`, `updatePaymentStatus`, `reconcileMayaPayment` (the single trusted way a Maya order becomes paid, or is cancelled when failed/expired), and `markOrderPaidByMaya`. `order-queries.ts` holds reads; `order-reports.ts` feeds the dashboard |
+| `features/payments/` | `getPaymentProvider()` returns the Maya provider (`maya-provider.ts`, plain fetch), or `null` unless `MAYA_PUBLIC_KEY` and `MAYA_SECRET_KEY` are set (COD only). `maya-state.ts` maps Maya payments to paid/open/failed/expired. The return-path `syncMayaPaymentAction` and "Pay now" also call `reconcileMayaPayment` |
 | `features/products/cache.ts` | Cache tags (`productsTag`, `productTag(slug)`, `categoriesTag`). Admin writes call `updateTag` with them |
 | `components/` | UI by area (`admin/`, `auth/`, `cart/`, `checkout/`, `home/`, `layout/`, `orders/`, `products/`, `assistant/`) and shared primitives in `components/ui/` |
 | `lib/db/` | `schema.ts` (Drizzle tables: users, sessions, accounts, verifications, categories, products, orders, orderItems, orderStatusHistory), `client.ts`, `testing.ts` (PGlite test DB) |
@@ -82,7 +82,7 @@ The design rationale lives in the docs:
 | `docs/database/database.md` | Data contract: users, products, orders, order_items, status values, indexes, inventory rules |
 | `docs/implementation.md` | Build phases, required business logic, testing strategy, definition of done |
 | `docs/design/UI.md` | Layout, colors (white / `#7F534B`), page specs, UI states |
-| `docs/decisions.md` | **Confirmed decisions**: Postgres + Drizzle, Better Auth (customers: Google + Facebook OAuth only; admins: Google via seeded email, or email + password at `/admin-login` from `SEED_ADMIN_PASSWORD`, stored as a credential row in `accounts`, no sign-up/verification/reset), COD + Stripe, stock deducted at submission, DECIMAL in DB / cents in code, status model, guest checkout, status transitions |
+| `docs/decisions.md` | **Confirmed decisions**: Postgres + Drizzle, Better Auth (customers: Google + Facebook OAuth only; admins: Google via seeded email, or email + password at `/admin-login` from `SEED_ADMIN_PASSWORD`, stored as a credential row in `accounts`, no sign-up/verification/reset), COD + Maya, stock deducted at submission, DECIMAL in DB / cents in code, status model, guest checkout, status transitions |
 | `plan.md` | Earlier stack proposal (Firebase/Firestore, Stripe Checkout, Zustand, nuqs, shadcn, motion) |
 
 `docs/` is the source of truth. `plan.md` is only a proposal and loses wherever the two conflict. The former conflicts (Firestore vs. relational, status values, money, categories, stock deduction point, guest checkout) are resolved in `docs/decisions.md`. Follow it, and don't reopen those decisions without the user.

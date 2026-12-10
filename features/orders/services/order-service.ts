@@ -20,13 +20,23 @@ import { diffChanges } from "@/features/audit-log/diff";
 import { recordAdminAudit } from "@/features/audit-log/service";
 import type { AuditContext } from "@/features/audit-log/types";
 import type { AdminAuditAction } from "@/lib/domain/constants";
+import {
+  PAYMENT_CURRENCY,
+  getPaymentProvider,
+  type PaymentProvider,
+} from "@/features/payments";
 import { canTransitionPayment } from "../payment-transitions";
 import {
   ITEM_ERROR_PREFIX,
   createOrderSchema,
   type CreateOrderInput,
 } from "../schemas";
-import type { CancelOrderResult, OrderActor, PlaceOrderResult } from "../types";
+import type {
+  CancelOrderResult,
+  MayaReconcileOutcome,
+  OrderActor,
+  PlaceOrderResult,
+} from "../types";
 import {
   claimStockRestore,
   decrementStock,
@@ -38,7 +48,8 @@ import {
   insertOrderIfNew,
   insertOrderItems,
   lockOrder,
-  lockOrderByStripeSession,
+  getOrderById,
+  hasHistoryNote,
   lockProducts,
   setOrderStatus,
   setPaymentStatus,
@@ -205,8 +216,8 @@ function assertExpected(order: Order, expected: ExpectedOrderState | undefined):
 
 /**
  * Audit entry for an admin order write (D15). Called inside the write's
- * transaction (AUDIT-02). Customer and system actors (customer cancel, Stripe
- * webhooks, session-expiry cancel) are never logged. The admin email comes from
+ * transaction (AUDIT-02). Customer and system actors (customer cancel, Maya
+ * reconciliation, payment-expiry cancel) are never logged. The admin email comes from
  * the actor object (AppUser has it) or, failing that, is read in the same tx.
  */
 async function auditAdminOrder(
@@ -240,8 +251,10 @@ type CancelOptions = {
   reason?: string;
   expected?: ExpectedOrderState;
   audit?: AuditContext;
-  /** Webhook expiry: only cancel a still-unpaid pending order. */
+  /** Payment reconciliation: only cancel a still-unpaid pending order. */
   onlyIfUnpaidPending?: boolean;
+  /** Also record the payment as failed (Maya reported a failed attempt). */
+  markPaymentFailed?: boolean;
 };
 
 /**
@@ -272,7 +285,8 @@ async function cancelInternal(
       return { orderId, status: "cancelled" as const, changed: false, stockRestored: false };
     }
     if (options.onlyIfUnpaidPending) {
-      if (order.status !== "pending" || order.paymentStatus !== "unpaid") return null;
+      const unpaid = order.paymentStatus === "unpaid" || order.paymentStatus === "failed";
+      if (order.status !== "pending" || !unpaid) return null;
     }
     if (!isPrivileged && !CUSTOMER_CANCELLABLE_STATUSES.includes(order.status as OrderStatus)) {
       throw new ConflictError(
@@ -284,6 +298,9 @@ async function cancelInternal(
     }
 
     await setOrderStatus(tx, orderId, "cancelled");
+    if (options.markPaymentFailed && order.paymentStatus === "unpaid") {
+      await setPaymentStatus(tx, orderId, "failed");
+    }
 
     let stockRestored = false;
     if (await claimStockRestore(tx, orderId)) {
@@ -415,30 +432,35 @@ export async function updatePaymentStatus(
   });
 }
 
-// -------------------------------------------------------------- Stripe events
-// Called only from the signature-verified webhook (never from client input).
+// ------------------------------------------------------------- Maya payments
+// Maya webhooks are unsigned, so nothing in a webhook body (or in the browser)
+// is trusted. The single entry point below re-fetches the payment state from
+// Maya with the secret key and then applies it idempotently.
 
-export type StripePaymentEvent = {
-  orderId: string;
-  sessionId: string;
-};
+export type MayaPaidResult = "paid" | "already_paid" | "ignored" | "amount_mismatch";
 
-export type StripePaidResult = "paid" | "already_paid" | "ignored" | "amount_mismatch";
+/**
+ * Payments are looked up by order id (the Maya reference number), so only the
+ * payment method matters. A checkout id is NOT required: if Maya created a
+ * checkout but storing it failed, a later payment must still be recorded.
+ */
+function isMayaOrder(order: Order): boolean {
+  return order.paymentMethod === "maya";
+}
 
-export async function markOrderPaidByStripe(
+export async function markOrderPaidByMaya(
   db: Database,
-  event: StripePaymentEvent & { amountTotalCents: number | null; currency: string | null },
-  config: { currency: string },
-): Promise<StripePaidResult> {
+  event: { orderId: string; amountCents: number; currency: string; paidCount?: number },
+): Promise<MayaPaidResult> {
   return db.transaction(async (tx) => {
-    const order = await lockOrderByStripeSession(tx, event.sessionId);
-    if (!order || order.id !== event.orderId || order.paymentMethod !== "stripe") return "ignored";
+    const order = await lockOrder(tx, event.orderId);
+    if (!order || !isMayaOrder(order)) return "ignored";
     if (order.paymentStatus !== "unpaid" && order.paymentStatus !== "failed") {
       return "already_paid";
     }
     if (
-      event.amountTotalCents !== toCents(order.totalAmount) ||
-      (event.currency ?? "").toLowerCase() !== config.currency.toLowerCase()
+      event.amountCents !== toCents(order.totalAmount) ||
+      event.currency.toUpperCase() !== PAYMENT_CURRENCY
     ) {
       return "amount_mismatch";
     }
@@ -448,45 +470,134 @@ export async function markOrderPaidByStripe(
       status: order.status as OrderStatus,
       note:
         order.status === "cancelled"
-          ? "Payment confirmed by Stripe after the order was cancelled; an admin must refund it."
-          : "Payment confirmed by Stripe.",
+          ? "Payment confirmed by Maya after the order was cancelled; an admin must refund it."
+          : "Payment confirmed by Maya.",
       changedBy: null,
     });
+    await addDuplicatePaymentNote(tx, order, event.paidCount ?? 1);
     return "paid";
   });
 }
 
-export async function markOrderPaymentFailedByStripe(
+/**
+ * Maya has no checkout idempotency key, so a customer could pay twice. When Maya
+ * holds more than one successful payment, add ONE history note per count telling
+ * an admin to refund the extras. Idempotent: skipped if a row with the exact same
+ * note already exists (checked under the caller's row lock). Never changes
+ * statuses or stock. Returns true when a note was added.
+ */
+async function addDuplicatePaymentNote(
+  tx: Database,
+  order: Order,
+  paidCount: number,
+): Promise<boolean> {
+  if (paidCount <= 1) return false;
+  const note = `Maya reported ${paidCount} successful payments for this order; an admin must refund the extra payment(s).`;
+  if (await hasHistoryNote(tx, order.id, note)) return false;
+  await insertHistory(tx, {
+    orderId: order.id,
+    status: order.status as OrderStatus,
+    note,
+    changedBy: null,
+  });
+  return true;
+}
+
+/** Paid order + more than one successful Maya payment: flag it (no status/stock change). */
+async function flagDuplicatePayments(
   db: Database,
-  event: StripePaymentEvent,
+  orderId: string,
+  paidCount: number,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const order = await lockOrderByStripeSession(tx, event.sessionId);
-    if (!order || order.id !== event.orderId || order.paymentMethod !== "stripe") return false;
-    if (order.paymentStatus !== "unpaid") return false;
-    await setPaymentStatus(tx, order.id, "failed");
-    await insertHistory(tx, {
-      orderId: order.id,
-      status: order.status as OrderStatus,
-      note: "Stripe reported that the payment failed.",
-      changedBy: null,
-    });
-    return true;
+    const order = await lockOrder(tx, orderId);
+    if (!order || !isMayaOrder(order) || order.paymentStatus !== "paid") return false;
+    return addDuplicatePaymentNote(tx, order, paidCount);
   });
 }
 
-/** checkout.session.expired: cancel + restock an order that was never paid. */
-export async function cancelExpiredStripeOrder(
+export type MayaReconcileResult = {
+  outcome: MayaReconcileOutcome;
+  /** True when this call changed the order (paid, or cancelled). */
+  changed: boolean;
+  /** True when this call restored stock (catalog caches must be invalidated). */
+  stockRestored: boolean;
+};
+
+const NO_CHANGE = (outcome: MayaReconcileOutcome): MayaReconcileResult => ({
+  outcome,
+  changed: false,
+  stockRestored: false,
+});
+
+/**
+ * The ONE trusted way a Maya order's payment/lifecycle is updated from Maya.
+ * Called by the webhook, the return-path sync action and "Pay now". Maya is the
+ * only source of truth: callers pass an order id, never a state.
+ *
+ *  paid    -> payment_status paid (amount + PHP verified against the order total)
+ *  failed  -> cancel + restock, payment_status failed (a failed checkout can't be retried)
+ *  expired -> cancel + restock
+ *  open    -> no-op
+ *
+ * With `recheckSettled`, an already-paid order is re-checked and extra successful
+ * payments are flagged for refund (outcome `duplicate_payment`).
+ * Idempotent and safe under concurrent calls (row lock; stock restore is claimed once).
+ * A Maya network/API error throws; the caller decides how to surface it.
+ */
+export async function reconcileMayaPayment(
   db: Database,
-  event: StripePaymentEvent,
-): Promise<CancelOrderResult | null> {
-  // Verify the session/order pairing before acting.
-  const matched = await db.transaction(async (tx) => {
-    const order = await lockOrderByStripeSession(tx, event.sessionId);
-    return Boolean(order && order.id === event.orderId && order.paymentMethod === "stripe");
-  });
-  if (!matched) return null;
-  return cancelInternal(db, { id: null, role: "system" }, event.orderId, {
-    onlyIfUnpaidPending: true,
-  });
+  orderId: string,
+  provider: PaymentProvider | null = getPaymentProvider(),
+  options: { recheckSettled?: boolean } = {},
+): Promise<MayaReconcileResult> {
+  const order = await getOrderById(db, orderId);
+  if (!order || !isMayaOrder(order) || !provider) return NO_CHANGE("ignored");
+  if (order.paymentStatus !== "unpaid" && order.paymentStatus !== "failed") {
+    // A second payment usually lands AFTER the order is paid. With recheckSettled (the
+    // webhook) ask Maya once more and flag extra payments; nothing else is changed.
+    if (options.recheckSettled && order.paymentStatus === "paid") {
+      const state = await provider.getPaymentState({ id: order.id, createdAt: order.createdAt });
+      if (state.status === "paid" && (state.paidCount ?? 1) > 1) {
+        const added = await flagDuplicatePayments(db, order.id, state.paidCount ?? 1);
+        if (added) return { outcome: "duplicate_payment", changed: true, stockRestored: false };
+      }
+    }
+    return NO_CHANGE("settled");
+  }
+
+  const state = await provider.getPaymentState({ id: order.id, createdAt: order.createdAt });
+  switch (state.status) {
+    case "open":
+      return NO_CHANGE("open");
+    case "paid": {
+      const result = await markOrderPaidByMaya(db, {
+        orderId: order.id,
+        amountCents: state.amountCents,
+        currency: state.currency,
+        paidCount: state.paidCount,
+      });
+      if (result === "amount_mismatch") {
+        console.error("[maya] amount/currency mismatch, order not marked paid", { orderId: order.id });
+      }
+      return { outcome: result, changed: result === "paid", stockRestored: false };
+    }
+    case "failed":
+    case "expired": {
+      const failed = state.status === "failed";
+      const cancelled = await cancelInternal(db, { id: null, role: "system" }, order.id, {
+        onlyIfUnpaidPending: true,
+        markPaymentFailed: failed,
+        reason: failed
+          ? "Cancelled automatically (Maya reported that the payment failed)."
+          : "Cancelled automatically (payment session expired).",
+      });
+      if (!cancelled) return NO_CHANGE("ignored");
+      return {
+        outcome: state.status,
+        changed: cancelled.changed,
+        stockRestored: cancelled.stockRestored,
+      };
+    }
+  }
 }

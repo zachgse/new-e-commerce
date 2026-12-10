@@ -54,8 +54,8 @@ async function fixtures() {
   const pending = await bareOrder(db);
   const processing = await bareOrder(db, { status: "processing" });
   const delivered = await bareOrder(db, { status: "delivered" });
-  const stripe = await bareOrder(db, { paymentMethod: "stripe" });
-  return { snacks, drinks, hidden, chips, soda, pending, processing, delivered, stripe };
+  const maya = await bareOrder(db, { paymentMethod: "maya" });
+  return { snacks, drinks, hidden, chips, soda, pending, processing, delivered, maya };
 }
 
 // One valid call per tool, given the fixtures.
@@ -232,10 +232,10 @@ describe("error paths create no proposal (AI-09)", () => {
     await expectRejected("propose_update_product", { items: [{ product: "chips", price: 10, stock: 5, name: "Chips" }] }, /nothing to change/);
   });
 
-  it("payment: a Stripe order sent to the COD tool; illegal or no-op payment moves", async () => {
+  it("payment: a Maya order sent to the COD tool; illegal or no-op payment moves", async () => {
     const f = await fixtures();
-    await expectRejected("propose_set_cod_payment_status", { orders: [f.stripe.orderNumber], paymentStatus: "paid" }, /Only COD orders/);
-    await expectRejected("propose_set_cod_payment_status", { orders: [f.pending.orderNumber, f.stripe.orderNumber], paymentStatus: "paid" }, /Only COD orders/);
+    await expectRejected("propose_set_cod_payment_status", { orders: [f.maya.orderNumber], paymentStatus: "paid" }, /Only COD orders/);
+    await expectRejected("propose_set_cod_payment_status", { orders: [f.pending.orderNumber, f.maya.orderNumber], paymentStatus: "paid" }, /Only COD orders/);
     await expectRejected("propose_set_cod_payment_status", { orders: [f.pending.orderNumber], paymentStatus: "refunded" }, /cannot move/);
     await expectRejected("propose_set_cod_payment_status", { orders: [f.pending.orderNumber], paymentStatus: "unpaid" }, /cannot move/);
   });

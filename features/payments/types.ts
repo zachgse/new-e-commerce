@@ -1,5 +1,8 @@
-// Payment provider contract. Pure types (no secrets); the Stripe
-// implementation lives in stripe-provider.ts (server-only).
+// Payment provider contract. Pure types (no secrets); the Maya implementation
+// lives in maya-provider.ts (server-only).
+
+/** Online payments are fixed to Philippine pesos. */
+export const PAYMENT_CURRENCY = "PHP";
 
 export type CheckoutOrderLine = {
   name: string;
@@ -17,18 +20,30 @@ export type CheckoutOrder = {
   items: CheckoutOrderLine[];
 };
 
-export type CheckoutSession = { sessionId: string; url: string };
+export type CheckoutSession = { checkoutId: string; url: string };
 
-/** Current state of a stored Checkout session. `open` sessions can still be paid at `url`. */
-export type CheckoutSessionState =
-  | { status: "open"; url: string }
-  | { status: "complete" | "expired" };
+/**
+ * What Maya says about an order's payment, collapsed to one state.
+ *  - paid:    a PAYMENT_SUCCESS payment exists (amount/currency are Maya's).
+ *  - open:    nothing terminal yet and the checkout is still inside its life window.
+ *  - failed:  the latest attempt failed (PAYMENT_FAILED / AUTH_FAILED / ACCOUNT_ABUSE).
+ *  - expired: expired/cancelled/invalid/voided, or nothing happened past the cutoff.
+ */
+export type PaymentState =
+  // paidCount = number of successful payments Maya holds for the order (>1 = double payment).
+  | { status: "paid"; amountCents: number; currency: string; paidCount?: number }
+  | { status: "open" }
+  | { status: "failed" }
+  | { status: "expired" };
+
+/** The order facts needed to look a payment up and judge its age. */
+export type PaymentLookup = { id: string; createdAt: Date };
 
 export interface PaymentProvider {
-  readonly name: "stripe";
+  readonly name: "maya";
   createCheckoutSession(order: CheckoutOrder): Promise<CheckoutSession>;
-  /** Fetch a stored session so an unpaid order can be resumed ("Pay now"). */
-  getCheckoutSession(sessionId: string): Promise<CheckoutSessionState>;
-  /** Best effort: stop an unpaid session from being paid (e.g. order cancelled). */
-  expireCheckoutSession(sessionId: string): Promise<void>;
+  /** Fetch the payments of an order from the provider (secret key) and map them to one state. */
+  getPaymentState(order: PaymentLookup): Promise<PaymentState>;
+  /** Resolve a payment id to the order reference it was created for (webhook bodies are untrusted). */
+  getPaymentReference(paymentId: string): Promise<string | null>;
 }

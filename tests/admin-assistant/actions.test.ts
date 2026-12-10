@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   updateTag: vi.fn(),
   revalidatePath: vi.fn(),
-  expireSession: vi.fn(),
+  providerCall: vi.fn(),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -27,8 +27,13 @@ vi.mock("@/lib/db/client", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: h.revalidatePath, updateTag: h.updateTag, revalidateTag: vi.fn() }));
 vi.mock("@/lib/auth/session", () => ({ requireAdmin: h.requireAdmin }));
+// Maya has no API to cancel a checkout: no provider call may happen on cancel.
 vi.mock("@/features/payments", () => ({
-  getPaymentProvider: () => ({ expireCheckoutSession: h.expireSession }),
+  getPaymentProvider: () => ({
+    createCheckoutSession: h.providerCall,
+    getPaymentState: h.providerCall,
+    getPaymentReference: h.providerCall,
+  }),
 }));
 
 import { cancelProposalAction, confirmProposalAction } from "@/features/admin-assistant/actions";
@@ -48,7 +53,7 @@ let errSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(async () => {
   await truncateAll(db);
   admin = await mkAdmin(db);
-  for (const m of [h.requireAdmin, h.updateTag, h.revalidatePath, h.expireSession]) m.mockReset();
+  for (const m of [h.requireAdmin, h.updateTag, h.revalidatePath, h.providerCall]) m.mockReset();
   h.requireAdmin.mockImplementation(async () => admin);
   errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -180,18 +185,21 @@ describe("results and cache invalidation", () => {
     expect(paths).toEqual(expect.arrayContaining(["/admin/orders", `/orders/${o.id}`]));
   });
 
-  it("cancelling an unpaid Stripe order through the assistant expires its open checkout session", async () => {
-    const o = await bareOrder(db, { paymentMethod: "stripe", stripeSessionId: "cs_test_1" });
+  it("cancelling an unpaid Maya order through the assistant cancels it and makes no provider call (Maya cannot cancel a checkout)", async () => {
+    const o = await bareOrder(db, { paymentMethod: "maya", mayaCheckoutId: "co_test_1", mayaCheckoutUrl: "https://pay.example/1" });
     const id = await propose("propose_cancel_orders", { orders: [o.orderNumber] });
     const r = await confirmProposalAction({ id });
     expect(r).toMatchObject({ ok: true });
     expect((await getOrder(db, o.id)).status).toBe("cancelled");
-    expect(h.expireSession).toHaveBeenCalledWith("cs_test_1");
+    expect(h.providerCall).not.toHaveBeenCalled();
+    expect(h.revalidatePath.mock.calls.map((x) => x[0])).toEqual(expect.arrayContaining(["/admin/orders", `/orders/${o.id}`]));
   });
 
-  it("a failing cache or Stripe call does not turn an applied cancel into a failure", async () => {
-    const o = await bareOrder(db, { paymentMethod: "stripe", stripeSessionId: "cs_test_2" });
-    h.expireSession.mockRejectedValue(new Error("stripe down"));
+  it("a failing cache call does not turn an applied cancel into a failure", async () => {
+    const o = await bareOrder(db, { paymentMethod: "maya", mayaCheckoutId: "co_test_2", mayaCheckoutUrl: "https://pay.example/2" });
+    h.revalidatePath.mockImplementation(() => {
+      throw new Error("cache down");
+    });
     const id = await propose("propose_cancel_orders", { orders: [o.orderNumber] });
     const r = await confirmProposalAction({ id });
     expect(r).toMatchObject({ ok: true, data: { results: [{ outcome: "applied" }] } });

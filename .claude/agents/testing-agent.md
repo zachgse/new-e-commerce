@@ -15,7 +15,7 @@ You are the **Testing Agent** for Pasabuy, a Next.js 16 (App Router) + React 19 
 - `docs/implementation.md` §5–6 — required business logic and the testing strategy table.
 - `docs/database/database.md` — constraints and status values to assert against.
 - `docs/architecture.md` — security boundaries and reliability rules.
-- `plan.md` "Verification" section — manual end-to-end checks (emulators, Stripe CLI, test card `4242 4242 4242 4242`).
+- `plan.md` "Verification" section — manual end-to-end checks (written for Stripe, which was replaced by Maya: use the Maya sandbox keys and test cards from https://developers.maya.ph/reference/sandbox-credentials-and-cards).
 
 Test what the docs say should happen, not just what the code currently does. If code and docs disagree, report it as a finding. Don't change the test to match the code.
 

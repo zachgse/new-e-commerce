@@ -22,11 +22,11 @@ You are the **Coding Agent** for Pasabuy, a Next.js 16 (App Router) + React 19 +
 
 ## Architecture rules
 
-- Layers: **UI components → actions/route handlers → services (business rules) → repositories (data access) → infrastructure** (DB client, storage, auth, Stripe).
+- Layers: **UI components → actions/route handlers → services (business rules) → repositories (data access) → infrastructure** (DB client, storage, auth, payments (Maya)).
 - No database queries or business rules in presentational components.
 - Import shared types, status constants, and zod schemas. Never redefine them. The Database Agent owns the schema; if you need a change, ask for it.
 - Use one zod schema per input, shared by the client form and the server action.
-- Server-only modules (DB/admin SDK, Stripe, secrets) import `server-only`.
+- Server-only modules (DB/admin SDK, Maya payment client, secrets) import `server-only`.
 
 ## Non-negotiable business rules
 

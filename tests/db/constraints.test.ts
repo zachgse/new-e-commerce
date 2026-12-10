@@ -203,12 +203,27 @@ describe("orders constraints (ORD-02, ORD-05, INV-06, INV-07)", () => {
     await insertOrder(db, a.id);
   });
 
-  it("rejects duplicate stripe_session_id", async () => {
+  it("rejects duplicate maya_checkout_id", async () => {
     const a = await insertUser(db);
-    await insertOrder(db, a.id, { stripeSessionId: "cs_1" });
+    await insertOrder(db, a.id, { mayaCheckoutId: "co_1" });
     expect(
-      await dbError(insertOrder(db, a.id, { stripeSessionId: "cs_1" })),
-    ).toMatch(/orders_stripe_session_id_unique|23505/);
+      await dbError(insertOrder(db, a.id, { mayaCheckoutId: "co_1" })),
+    ).toMatch(/orders_maya_checkout_id_unique|23505/);
+  });
+
+  it("allows many orders without a maya_checkout_id (null) and a nullable checkout url", async () => {
+    const a = await insertUser(db);
+    await insertOrder(db, a.id, { mayaCheckoutId: null });
+    await insertOrder(db, a.id, { mayaCheckoutId: null, mayaCheckoutUrl: "https://pay.example/x" });
+  });
+
+  it("accepts maya and cod payment methods and rejects the retired stripe method", async () => {
+    const u = await insertUser(db);
+    await insertOrder(db, u.id, { paymentMethod: "maya" });
+    await insertOrder(db, u.id, { paymentMethod: "cod" });
+    expect(await dbError(insertOrder(db, u.id, { paymentMethod: "stripe" }))).toMatch(
+      /orders_payment_method_check/,
+    );
   });
 
   it("rejects stock_restored_at without stock_deducted (INV-06/07)", async () => {

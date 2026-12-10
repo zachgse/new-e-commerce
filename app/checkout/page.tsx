@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { CheckoutFlow, CheckoutSkeleton } from "@/components/checkout/checkout-flow";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
-import { isStripeEnabled } from "@/features/payments";
+import { isMayaEnabled } from "@/features/payments";
 import { getCurrentUser } from "@/lib/auth/session";
 import { toCents } from "@/lib/domain/money";
 import { getEnv } from "@/lib/env";
@@ -20,7 +20,7 @@ async function Checkout() {
   const name = registered && active ? active.name || `${active.firstName} ${active.lastName}`.trim() : "";
   return (
     <CheckoutFlow
-      stripeEnabled={isStripeEnabled()}
+      mayaEnabled={isMayaEnabled()}
       shippingFeeCents={toCents(getEnv().SHIPPING_FLAT_FEE)}
       hasSession={Boolean(active)}
       registered={registered}

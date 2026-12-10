@@ -216,7 +216,7 @@ describe("find_orders and the privacy projection (AI-05, AI-06)", () => {
   it("filters by order number (exact, case-insensitive), status, payment and a Manila date range", async () => {
     const c = await insertUser(db);
     const a = await insertOrder(db, c.id, { createdAt: new Date("2024-03-10T04:00:00Z"), status: "pending", paymentMethod: "cod" });
-    const b = await insertOrder(db, c.id, { createdAt: new Date("2024-03-12T15:59:59Z"), status: "delivered", paymentStatus: "paid", paymentMethod: "stripe" });
+    const b = await insertOrder(db, c.id, { createdAt: new Date("2024-03-12T15:59:59Z"), status: "delivered", paymentStatus: "paid", paymentMethod: "maya" });
     const nextDay = await insertOrder(db, c.id, { createdAt: new Date("2024-03-12T16:00:00Z") });
     const nums = async (args: object) => (await run("find_orders", args)).table!.rows.map((r) => r.orderNumber);
 
@@ -225,7 +225,7 @@ describe("find_orders and the privacy projection (AI-05, AI-06)", () => {
     expect(await nums({ status: "delivered" })).toEqual([b.orderNumber]);
     expect(await nums({ paymentStatus: "paid" })).toEqual([b.orderNumber]);
     expect(await nums({ paymentMethod: "cod" })).toContain(a.orderNumber);
-    expect(await nums({ paymentMethod: "stripe" })).toEqual([b.orderNumber]);
+    expect(await nums({ paymentMethod: "maya" })).toEqual([b.orderNumber]);
     expect(await nums({ from: "2024-03-10", to: "2024-03-12" })).toEqual([b.orderNumber, a.orderNumber]); // newest first
     expect(await nums({ from: "2024-03-13", to: "2024-03-13" })).toEqual([nextDay.orderNumber]);
   });
