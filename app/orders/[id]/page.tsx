@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CancelOrderButton } from "@/components/orders/cancel-order-button";
+import { ConfirmReceiptButton } from "@/components/orders/confirm-receipt-button";
 import { MayaPaymentSync } from "@/components/orders/maya-payment-sync";
 import { PayNowButton } from "@/components/orders/pay-now-button";
 import { OrderDetailView } from "@/components/orders/order-detail-view";
@@ -41,9 +42,10 @@ async function Order({ params }: { params: Params }) {
       <OrderDetailView
         order={order}
         actions={
-          canPay || order.customerCanCancel ? (
+          canPay || order.customerCanCancel || order.customerCanConfirmReceipt ? (
             <div className="flex flex-wrap gap-2">
               {canPay ? <PayNowButton orderId={order.id} /> : null}
+              {order.customerCanConfirmReceipt ? <ConfirmReceiptButton orderId={order.id} /> : null}
               {order.customerCanCancel ? <CancelOrderButton orderId={order.id} /> : null}
             </div>
           ) : null

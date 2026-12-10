@@ -51,6 +51,12 @@ export function OrderDetailView({
             <OrderStatusBadge status={order.status} />
             <PaymentStatusBadge status={order.paymentStatus} />
           </div>
+          {"autoDeliverAt" in order && order.autoDeliverAt && order.status === "shipped" ? (
+            <p className="mt-2 text-sm text-ink-muted">
+              This order will be marked delivered automatically on or after{" "}
+              <LocalDate value={order.autoDeliverAt} className="font-medium text-ink" />.
+            </p>
+          ) : null}
         </div>
         {actions}
       </div>

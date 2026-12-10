@@ -28,15 +28,20 @@ import {
 } from "@/features/payments";
 import { canTransitionPayment } from "../payment-transitions";
 import { COURIER_LABEL } from "../labels";
+import { AUTO_DELIVER_AFTER_DAYS, AUTO_DELIVER_BATCH_LIMIT, autoDeliverAt } from "../auto-deliver";
 import {
   ITEM_ERROR_PREFIX,
   shipmentSchema,
   createOrderSchema,
+  guestLookupSchema,
+  type GuestLookupInput,
   type CreateOrderInput,
   type ParsedCreateOrder,
 } from "../schemas";
 import type {
+  AutoCompleteResult,
   CancelOrderResult,
+  ConfirmReceiptResult,
   MayaReconcileOutcome,
   OrderActor,
   PlaceOrderResult,
@@ -54,6 +59,9 @@ import {
   lockOrder,
   getOrderById,
   hasHistoryNote,
+  findAutoDeliverCandidateIds,
+  findOrderByNumberAndEmail,
+  getShipTime,
   lockProducts,
   setOrderShipped,
   setOrderStatus,
@@ -687,4 +695,118 @@ export async function reconcileMayaPayment(
       };
     }
   }
+}
+
+// ------------------------------------------------- delivery (D17)
+// Customers confirm receipt of their own shipped order, and the system marks
+// shipped orders delivered after AUTO_DELIVER_AFTER_DAYS. Neither touches
+// payment_status and neither is an admin write, so neither is audit-logged.
+
+const NOT_FOUND_GUEST = "We could not find an order with those details.";
+
+/**
+ * Locked shipped -> delivered for the owner. Already delivered is an idempotent
+ * no-op; any other status is a conflict. `owns` runs on the locked row.
+ */
+async function confirmReceivedInternal(
+  db: Database,
+  orderId: string,
+  owns: (order: Order) => boolean,
+  changedBy: string | null,
+  notFoundMessage?: string,
+): Promise<ConfirmReceiptResult> {
+  return db.transaction(async (tx) => {
+    const order = await lockOrder(tx, orderId);
+    if (!order || !owns(order)) throw new NotFoundError(notFoundMessage); // AUTH-04: no existence leak
+    if (order.status === "delivered") {
+      return { orderId, status: "delivered" as const, changed: false };
+    }
+    if (order.status !== "shipped" || !canTransition("shipped", "delivered")) {
+      throw new ConflictError("You can confirm receipt once your order has shipped.");
+    }
+    await setOrderStatus(tx, orderId, "delivered");
+    await insertHistory(tx, {
+      orderId,
+      status: "delivered",
+      note: "Receipt confirmed by the customer.",
+      changedBy,
+    });
+    return { orderId, status: "delivered" as const, changed: true };
+  });
+}
+
+/** Signed-in customer (including anonymous guest sessions) confirms their own order. */
+export async function confirmOrderReceived(
+  db: Database,
+  actor: { id: string; status?: string },
+  orderId: string,
+): Promise<ConfirmReceiptResult> {
+  if (actor.status && actor.status !== "active") {
+    throw new ForbiddenError("This account has been deactivated.");
+  }
+  return confirmReceivedInternal(db, orderId, (o) => o.userId === actor.id, actor.id);
+}
+
+/** Guest (no session) confirms via order number + contact email. Failures are generic not-found. */
+export async function confirmGuestOrderReceived(
+  db: Database,
+  input: GuestLookupInput,
+): Promise<ConfirmReceiptResult> {
+  const parsed = guestLookupSchema.safeParse(input);
+  if (!parsed.success) throw new NotFoundError(NOT_FOUND_GUEST);
+  const found = await findOrderByNumberAndEmail(db, parsed.data.orderNumber, parsed.data.email);
+  if (!found) throw new NotFoundError(NOT_FOUND_GUEST);
+  return confirmReceivedInternal(
+    db,
+    found.id,
+    (o) => o.contactEmail === parsed.data.email,
+    found.userId ?? null,
+    NOT_FOUND_GUEST,
+  );
+}
+
+/**
+ * Cron job: mark `shipped` orders delivered once their ship time is at least
+ * `olderThanDays` old. One transaction per order; the status and ship time are
+ * re-checked under the row lock so a concurrent admin/customer change wins.
+ * Idempotent and safe to run concurrently (a second runner skips what the first
+ * already delivered). Never touches payment_status.
+ */
+export async function autoCompleteShippedOrders(
+  db: Database,
+  options: { now?: Date; olderThanDays?: number; limit?: number; timeBudgetMs?: number } = {},
+): Promise<AutoCompleteResult> {
+  const now = options.now ?? new Date();
+  const days = options.olderThanDays ?? AUTO_DELIVER_AFTER_DAYS;
+  const limit = options.limit ?? AUTO_DELIVER_BATCH_LIMIT;
+  const cutoff = autoDeliverAt(now, -days);
+  const ids = await findAutoDeliverCandidateIds(db, cutoff, limit);
+
+  let delivered = 0;
+  let skipped = 0;
+  let remaining = 0;
+  const startedAt = Date.now();
+  for (const [index, id] of ids.entries()) {
+    if (options.timeBudgetMs !== undefined && Date.now() - startedAt >= options.timeBudgetMs) {
+      remaining = ids.length - index;
+      break;
+    }
+    const done = await db.transaction(async (tx) => {
+      const order = await lockOrder(tx, id);
+      if (!order || order.status !== "shipped") return false;
+      const shippedAt = await getShipTime(tx, order);
+      if (!shippedAt || shippedAt.getTime() > cutoff.getTime()) return false;
+      await setOrderStatus(tx, id, "delivered");
+      await insertHistory(tx, {
+        orderId: id,
+        status: "delivered",
+        note: `Marked delivered automatically ${days} days after shipping.`,
+        changedBy: null,
+      });
+      return true;
+    });
+    if (done) delivered++;
+    else skipped++;
+  }
+  return remaining > 0 ? { delivered, skipped, remaining } : { delivered, skipped };
 }

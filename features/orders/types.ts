@@ -63,6 +63,10 @@ export type OrderDetailDto = OrderSummaryDto & {
   history: OrderHistoryDto[];
   /** True when the viewer (owner) may cancel it themselves right now. */
   customerCanCancel: boolean;
+  /** True when the viewer (owner, or a guest who proved order number + email) may confirm receipt now (D17). */
+  customerCanConfirmReceipt: boolean;
+  /** When a shipped order is marked delivered automatically (ISO), else null (D17). */
+  autoDeliverAt: string | null;
   /** Admin-only flag set by getOrderDetail when the viewer is an admin. */
   viewerIsAdmin: boolean;
 };
@@ -178,3 +182,19 @@ export type QuoteLine = {
 export type CartQuote = { lines: QuoteLine[] };
 
 export type ResumePaymentResult = { url: string };
+
+export type ConfirmReceiptResult = {
+  orderId: string;
+  status: "delivered";
+  /** False when the order was already delivered (idempotent no-op). */
+  changed: boolean;
+};
+
+export type AutoCompleteResult = {
+  /** Orders this run moved to delivered. */
+  delivered: number;
+  /** Candidates that no longer qualified when locked (changed concurrently, no ship time). */
+  skipped: number;
+  /** Candidates not attempted because the time budget ran out (left for the next run). Present only when > 0. */
+  remaining?: number;
+};

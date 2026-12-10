@@ -27,6 +27,8 @@ import { afterCancel, invalidateOrderPages, invalidateStockCaches } from "./afte
 import { getOrderById } from "./repositories/order-repository";
 import {
   cancelOrder,
+  confirmGuestOrderReceived,
+  confirmOrderReceived,
   reconcileMayaPayment,
   updateOrderStatus,
   updatePaymentStatus,
@@ -36,6 +38,7 @@ import { getPayableMayaOrder, lookupGuestOrder, quoteCart } from "./services/ord
 import type {
   CancelOrderResult,
   CartQuote,
+  ConfirmReceiptResult,
   OrderDetailDto,
   PlaceOrderActionResult,
   ResumePaymentResult,
@@ -45,6 +48,7 @@ import type {
 const LOOKUP_WINDOW_MS = 10 * 60 * 1000;
 const LOOKUP_MAX_PER_IP = 10;
 const LOOKUP_MAX_PER_ORDER = 5;
+const CONFIRM_MAX_PER_IP = 20;
 const SYNC_WINDOW_MS = 60 * 1000;
 const SYNC_MAX_PER_ORDER = 20;
 const SYNC_MAX_PER_USER = 60;
@@ -87,6 +91,47 @@ export async function cancelMyOrderAction(
     const { orderId, reason } = parseInput(cancelOrderSchema, input);
     const result = await cancelOrder(db, user, orderId, { reason });
     await afterCancel(orderId, result);
+    return result;
+  });
+}
+
+/** Customer confirms they received their own shipped order (D17). */
+export async function confirmMyOrderReceivedAction(
+  input: unknown,
+): Promise<ActionResult<ConfirmReceiptResult>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    const { orderId } = parseInput(orderIdSchema, input);
+    const result = await confirmOrderReceived(db, user, orderId);
+    if (result.changed) invalidateOrderPages(orderId);
+    return result;
+  });
+}
+
+/**
+ * Guest confirms receipt through order number + contact email (D17). No session.
+ * Rate limited per IP (own key) and per order number (shares the lookup per-order budget).
+ */
+export async function confirmGuestOrderReceivedAction(
+  input: unknown,
+): Promise<ActionResult<ConfirmReceiptResult>> {
+  return runAction(async () => {
+    const ip = clientIpFrom(await headers());
+    if (!consumeRateLimit(`confirm-receipt:ip:${ip}`, CONFIRM_MAX_PER_IP, LOOKUP_WINDOW_MS)) {
+      throw new RateLimitedError();
+    }
+    const parsed = parseInput(guestLookupSchema, input);
+    if (
+      !consumeRateLimit(
+        `lookup:order:${parsed.orderNumber}`,
+        LOOKUP_MAX_PER_ORDER,
+        LOOKUP_WINDOW_MS,
+      )
+    ) {
+      throw new RateLimitedError();
+    }
+    const result = await confirmGuestOrderReceived(db, parsed);
+    if (result.changed) invalidateOrderPages(result.orderId);
     return result;
   });
 }

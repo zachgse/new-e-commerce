@@ -12,6 +12,7 @@ import {
   type PaymentStatus,
 } from "@/lib/domain/constants";
 import { toCents } from "@/lib/domain/money";
+import { autoDeliverAt } from "../auto-deliver";
 import { ConflictError, NotFoundError } from "@/lib/errors";
 import {
   adminOrderQuerySchema,
@@ -40,6 +41,7 @@ import {
   getItemsForOrder,
   getOrderById,
   getOrderStatsRow,
+  getShipTime,
   listOrdersAdmin,
   listOrdersByUser,
   type OrderListRow,
@@ -80,10 +82,17 @@ export async function listOrdersForUser(
   return paginate(rows.map(toSummary), total, p, ORDERS_PAGE_SIZE);
 }
 
+/** When a shipped order will be auto-delivered (D17); null for any other status or unknown ship time. */
+async function autoDeliverIso(db: Database, order: Order): Promise<string | null> {
+  if (order.status !== "shipped") return null;
+  const shippedAt = await getShipTime(db, order);
+  return shippedAt ? autoDeliverAt(shippedAt).toISOString() : null;
+}
+
 async function buildDetail(
   db: Database,
   order: Order,
-  flags: { customerCanCancel: boolean; viewerIsAdmin: boolean },
+  flags: { customerCanCancel: boolean; customerCanConfirmReceipt: boolean; viewerIsAdmin: boolean },
 ): Promise<OrderDetailDto> {
   const [items, history] = await Promise.all([
     getItemsForOrder(db, order.id),
@@ -126,6 +135,7 @@ async function buildDetail(
       createdAt: h.createdAt.toISOString(),
     })),
     ...flags,
+    autoDeliverAt: await autoDeliverIso(db, order),
   };
 }
 
@@ -143,6 +153,7 @@ export async function getOrderDetail(
     customerCanCancel:
       order.userId === viewer.id &&
       CUSTOMER_CANCELLABLE_STATUSES.includes(order.status as OrderStatus),
+    customerCanConfirmReceipt: order.userId === viewer.id && order.status === "shipped",
     viewerIsAdmin: isAdmin,
   });
 }
@@ -156,7 +167,11 @@ export async function lookupGuestOrder(
   if (!parsed.success) throw new NotFoundError("We could not find an order with those details.");
   const order = await findOrderByNumberAndEmail(db, parsed.data.orderNumber, parsed.data.email);
   if (!order) throw new NotFoundError("We could not find an order with those details.");
-  return buildDetail(db, order, { customerCanCancel: false, viewerIsAdmin: false });
+  return buildDetail(db, order, {
+    customerCanCancel: false,
+    customerCanConfirmReceipt: order.status === "shipped",
+    viewerIsAdmin: false,
+  });
 }
 
 /**
@@ -171,7 +186,11 @@ export async function trackOrderByNumber(
   if (!parsed.success) throw new NotFoundError("We could not find an order with that number.");
   const order = await findOrderByNumber(db, parsed.data.orderNumber);
   if (!order) throw new NotFoundError("We could not find an order with that number.");
-  const d = await buildDetail(db, order, { customerCanCancel: false, viewerIsAdmin: false });
+  const d = await buildDetail(db, order, {
+    customerCanCancel: false,
+    customerCanConfirmReceipt: false,
+    viewerIsAdmin: false,
+  });
   return {
     orderNumber: d.orderNumber,
     status: d.status,

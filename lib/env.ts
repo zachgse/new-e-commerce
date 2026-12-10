@@ -25,6 +25,8 @@ const envSchema = z.object({
   ),
   /** Comma-separated IPs allowed to call the Maya webhook. Empty = allow all (state is re-fetched from Maya). */
   MAYA_WEBHOOK_ALLOWED_IPS: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** Bearer secret for scheduled jobs (/api/cron/*). Unset = cron endpoints return 503. */
+  CRON_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
   GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-flash-latest")),
 });

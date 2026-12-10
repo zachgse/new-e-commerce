@@ -435,3 +435,42 @@ export async function getUserEmail(db: DbOrTx, userId: string): Promise<string |
   const [row] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
   return row?.email;
 }
+
+// ------------------------------------------------------------ auto-delivery
+
+/**
+ * When an order was shipped: `shipped_at`, or for legacy orders without it the
+ * latest `shipped` history row. Null when neither exists.
+ */
+export async function getShipTime(
+  db: DbOrTx,
+  order: Pick<Order, "id" | "shippedAt">,
+): Promise<Date | null> {
+  if (order.shippedAt) return order.shippedAt;
+  const [row] = await db
+    .select({ at: orderStatusHistory.createdAt })
+    .from(orderStatusHistory)
+    .where(and(eq(orderStatusHistory.orderId, order.id), eq(orderStatusHistory.status, "shipped")))
+    .orderBy(desc(orderStatusHistory.createdAt))
+    .limit(1);
+  return row?.at ?? null;
+}
+
+/** Ids of `shipped` orders whose ship time is at or before `cutoff`, oldest first. */
+export async function findAutoDeliverCandidateIds(
+  db: DbOrTx,
+  cutoff: Date,
+  limit: number,
+): Promise<string[]> {
+  const shipTime = sql`coalesce(${orders.shippedAt}, (
+    select max(h.created_at) from order_status_history h
+    where h.order_id = ${orders.id} and h.status = 'shipped'
+  ))`;
+  const rows = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.status, "shipped"), sql`${shipTime} <= ${cutoff.toISOString()}::timestamptz`))
+    .orderBy(asc(shipTime), asc(orders.id))
+    .limit(limit);
+  return rows.map((r) => r.id);
+}
