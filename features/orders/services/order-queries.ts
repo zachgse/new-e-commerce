@@ -6,6 +6,7 @@ import type { Order } from "@/lib/db/schema";
 import {
   CUSTOMER_CANCELLABLE_STATUSES,
   ORDER_STATUSES,
+  type Courier,
   type OrderStatus,
   type PaymentMethod,
   type PaymentStatus,
@@ -107,6 +108,9 @@ async function buildDetail(
       address: order.shippingAddress,
     },
     notes: order.notes,
+    courier: order.courier as Courier | null,
+    trackingNumber: order.trackingNumber,
+    shippedAt: order.shippedAt ? order.shippedAt.toISOString() : null,
     items: items.map((i) => ({
       id: i.id,
       productId: i.productId,
@@ -179,6 +183,9 @@ export async function trackOrderByNumber(
     subtotalCents: d.subtotalCents,
     shippingFeeCents: d.shippingFeeCents,
     discountCents: d.discountCents,
+    courier: d.courier,
+    trackingNumber: d.trackingNumber,
+    shippedAt: d.shippedAt,
     items: d.items,
     history: d.history,
   };

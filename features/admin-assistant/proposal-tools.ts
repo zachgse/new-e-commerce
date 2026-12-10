@@ -561,14 +561,14 @@ function orderRows(
 export const proposeSetOrderStatus = defineProposalTool<z.infer<typeof setOrderStatusArgs>>({
   name: "propose_set_order_status",
   kind: "set_order_status",
-  description: `Propose moving one or more orders to a new status. Allowed moves: pending -> processing, processing -> shipped, shipped -> delivered. To cancel use propose_cancel_orders. ${NOTE_AMBIGUITY}`,
+  description: `Propose moving one or more orders to a new status. Allowed moves: pending -> processing, shipped -> delivered. Moving to shipped is NOT possible here because it needs a J&T tracking number; tell the admin to open the order page and use "Mark shipped". To cancel use propose_cancel_orders. ${NOTE_AMBIGUITY}`,
   parameters: {
     type: Type.OBJECT,
     properties: {
       orders: strList("Exact order numbers, e.g. PB-000123."),
       status: {
         type: Type.STRING,
-        enum: ORDER_STATUSES.filter((s) => s !== "cancelled"),
+        enum: ORDER_STATUSES.filter((s) => s !== "cancelled" && s !== "shipped"),
         description: "Target status.",
       },
     },
@@ -576,6 +576,11 @@ export const proposeSetOrderStatus = defineProposalTool<z.infer<typeof setOrderS
   },
   args: setOrderStatusArgs,
   async build(ctx, a) {
+    if (a.status === "shipped") {
+      fail(
+        'Orders cannot be marked shipped from the assistant because a J&T tracking number is required. Ask the admin to open the order page (or the orders list) and use "Mark shipped". Nothing was proposed.',
+      );
+    }
     const found = await resolveOrders(ctx, a.orders);
     const bad = found.filter((o) => o.status === a.status || !canTransition(o.status as OrderStatus, a.status));
     if (bad.length) {

@@ -27,6 +27,7 @@ async function AdminOrder({ params }: { params: PageProps<"/admin/orders/[id]">[
     <div className="flex flex-col gap-6">
       <OrderAdminControls
         orderId={order.id}
+        orderNumber={order.orderNumber}
         status={order.status}
         paymentStatus={order.paymentStatus}
       />

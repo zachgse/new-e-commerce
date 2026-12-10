@@ -202,6 +202,7 @@ describe("trackOrderByNumber (public tracking)", () => {
     expect(t.history.length).toBeGreaterThan(0);
     expect(Object.keys(t).sort()).toEqual(
       [
+        "courier",
         "createdAt",
         "discountCents",
         "history",
@@ -210,12 +211,15 @@ describe("trackOrderByNumber (public tracking)", () => {
         "orderNumber",
         "paymentMethod",
         "paymentStatus",
+        "shippedAt",
         "shippingFeeCents",
         "status",
         "subtotalCents",
         "totalCents",
+        "trackingNumber",
       ].sort(),
     );
+    expect(t).toMatchObject({ courier: null, trackingNumber: null, shippedAt: null });
     expect(JSON.stringify(t)).not.toContain("guest@example.com");
   });
 

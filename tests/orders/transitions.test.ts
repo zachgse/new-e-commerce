@@ -44,6 +44,10 @@ const PAYMENT_ALLOWED: Record<PaymentStatus, PaymentStatus[]> = {
   refunded: [],
 };
 
+// Shipping needs a courier and tracking number (D16); every shipped step passes one.
+const SHIPMENT = { courier: "jnt_express", trackingNumber: "JT1234567890" } as const;
+const optionsFor = (to: OrderStatus) => (to === "shipped" ? { shipment: SHIPMENT } : {});
+
 async function seed() {
   const admin = await insertUser(db, { role: "admin" });
   const customer = await insertUser(db);
@@ -57,7 +61,7 @@ describe("updateOrderStatus transition table (ORD-10, decisions.md)", () => {
     const { adminActor } = await seed();
     const c = await insertUser(db);
     const o = await insertOrder(db, c.id, { status: from });
-    const call = updateOrderStatus(asDb(db), adminActor, o.id, to, "note");
+    const call = updateOrderStatus(asDb(db), adminActor, o.id, to, "note", optionsFor(to));
 
     if (from === to) {
       // decisions.md: requesting the current status again is an idempotent no-op, no history row.
@@ -92,7 +96,7 @@ describe("updateOrderStatus transition table (ORD-10, decisions.md)", () => {
     const c = await insertUser(db);
     const o = await insertOrder(db, c.id);
     for (const s of ["processing", "shipped", "delivered"] as const) {
-      await updateOrderStatus(asDb(db), adminActor, o.id, s);
+      await updateOrderStatus(asDb(db), adminActor, o.id, s, undefined, optionsFor(s));
     }
     expect((await historyOf(db, o.id)).map((h) => h.status).sort()).toEqual(
       ["delivered", "processing", "shipped"],
@@ -185,13 +189,13 @@ describe("updatePaymentStatus transition table (ORD-11, decisions.md)", () => {
     expect(e).toBeInstanceOf(NotFoundError);
   });
 
-  it("changing payment status does not alter stock or order status", async () => {
+  it("paying a pending order moves it to processing (D16) and does not touch stock", async () => {
     const { adminActor } = await seed();
     const c = await insertUser(db);
     const p = await insertProduct(db, { stock: 7 });
     const o = await insertOrder(db, c.id);
     await updatePaymentStatus(asDb(db), adminActor, o.id, "paid");
-    expect((await getOrder(db, o.id)).status).toBe("pending");
+    expect((await getOrder(db, o.id)).status).toBe("processing");
     const [row] = await db.select().from(orders).where(eq(orders.id, o.id));
     expect(row.stockRestoredAt).toBeNull();
     expect(p.stock).toBe(7);

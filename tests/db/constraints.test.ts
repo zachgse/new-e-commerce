@@ -585,3 +585,23 @@ describe("admin_audit_logs constraints (AUDIT-01..06)", () => {
     expect(await dbError(db.delete(adminAssistantActions).where(eq(adminAssistantActions.id, p.id)))).toMatch(FK);
   });
 });
+
+describe("orders shipment tracking constraint (D16)", () => {
+  it("rejects a courier without a tracking number and the reverse", async () => {
+    const u = await insertUser(db);
+    expect(await dbError(insertOrder(db, u.id, { courier: "jnt_express" }))).toMatch(/orders_tracking_check/);
+    expect(await dbError(insertOrder(db, u.id, { trackingNumber: "JT1234567890" }))).toMatch(/orders_tracking_check/);
+    const o = await insertOrder(db, u.id, { courier: "jnt_express", trackingNumber: "JT1234567890", shippedAt: new Date() });
+    expect(await dbError(db.update(orders).set({ trackingNumber: null }).where(eq(orders.id, o.id)))).toMatch(
+      /orders_tracking_check/,
+    );
+  });
+
+  it("accepts both null (older shipped orders) and both set", async () => {
+    const u = await insertUser(db);
+    const a = await insertOrder(db, u.id, { status: "shipped" });
+    expect(a).toMatchObject({ courier: null, trackingNumber: null });
+    const b = await insertOrder(db, u.id, { courier: "jnt_express", trackingNumber: "JT1234567890" });
+    expect(b.trackingNumber).toBe("JT1234567890");
+  });
+});

@@ -170,13 +170,13 @@ describe("confirm: every kind applies through the real services (AI-10)", () => 
     expect((await historyOf(db, placed.orderId)).some((h) => h.status === "cancelled" && /out of courier/.test(h.note ?? ""))).toBe(true);
   });
 
-  it("set_cod_payment_status: unpaid -> paid, order status untouched", async () => {
+  it("set_cod_payment_status: unpaid -> paid moves a pending order to processing (D16)", async () => {
     const o = await bareOrder(db);
     const r = await confirm(await propose("propose_set_cod_payment_status", { orders: [o.orderNumber], paymentStatus: "paid" }));
     expect(outcomes(r)).toEqual(["applied"]);
     const fresh = await getOrder(db, o.id);
     expect(fresh.paymentStatus).toBe("paid");
-    expect(fresh.status).toBe("pending");
+    expect(fresh.status).toBe("processing");
   });
 });
 
@@ -426,6 +426,21 @@ describe("stale-state detection per guarded field (AI-11)", () => {
     const r = await confirm(id);
     expect(outcomes(r)).toEqual(["skipped"]);
     expect((await historyOf(db, o.id)).filter((h) => h.status === "processing")).toHaveLength(0);
+  });
+
+  it("a stale stored shipped proposal fails cleanly: no tracking, no status change, no throw (D16)", async () => {
+    const o = await bareOrder(db);
+    const id = await propose("propose_set_order_status", { orders: [o.orderNumber], status: "processing" });
+    await setOrder(o.id, { status: "processing" });
+    // Simulate an older proposal stored before the assistant lost the ability to ship.
+    const row = (await proposalById(db, id)).rows[0];
+    const stale = { ...row, changes: { ...row.changes, status: { from: "processing", to: "shipped" } }, expected: { ...row.expected, status: "processing" } };
+    await db.update(adminAssistantActions).set({ rows: [stale] }).where(eq(adminAssistantActions.id, id));
+    const r = await confirm(id);
+    expect(outcomes(r)).toEqual(["failed"]);
+    expect(r.results[0].message).toMatch(/tracking/i);
+    expect(await getOrder(db, o.id)).toMatchObject({ status: "processing", trackingNumber: null, courier: null, shippedAt: null });
+    expect(await historyOf(db, o.id)).toHaveLength(0);
   });
 
   it("order payment status (cancel proposed while unpaid, then paid)", async () => {

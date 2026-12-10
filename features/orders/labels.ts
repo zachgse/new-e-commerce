@@ -1,5 +1,5 @@
 // Display labels/tones for order and payment statuses. Pure (client + server).
-import type { OrderStatus, PaymentMethod, PaymentStatus } from "@/lib/domain/constants";
+import type { Courier, OrderStatus, PaymentMethod, PaymentStatus } from "@/lib/domain/constants";
 
 export type StatusTone = "neutral" | "brand" | "success" | "warning" | "danger" | "info";
 
@@ -38,4 +38,13 @@ export const PAYMENT_STATUS_TONE: Record<PaymentStatus, StatusTone> = {
 export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   cod: "Cash on delivery",
   maya: "Maya (card / e-wallet)",
+};
+
+export const COURIER_LABEL: Record<Courier, string> = {
+  jnt_express: "J&T Express",
+};
+
+/** No deep-link format is assumed: link to the courier's home page only. */
+export const COURIER_TRACKING_URL: Record<Courier, string> = {
+  jnt_express: "https://www.jtexpress.ph/",
 };

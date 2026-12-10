@@ -268,8 +268,11 @@ export async function updateOrderStatusAction(
 ): Promise<ActionResult<{ orderId: string; status: string }>> {
   return runAction(async () => {
     const admin = await requireAdmin();
-    const { orderId, status, note } = parseInput(updateOrderStatusSchema, input);
-    const result = await updateOrderStatus(db, admin, orderId, status, note);
+    const { orderId, status, note, expectedStatus, shipment } = parseInput(updateOrderStatusSchema, input);
+    const result = await updateOrderStatus(db, admin, orderId, status, note, {
+      expected: expectedStatus ? { status: expectedStatus } : undefined,
+      shipment,
+    });
     if (status === "cancelled") await afterCancel(orderId, result);
     else invalidateOrderPages(orderId);
     return { orderId, status: result.status };

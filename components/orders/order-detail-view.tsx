@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import Image from "next/image";
-import { ImageIcon } from "lucide-react";
-import { PAYMENT_METHOD_LABEL } from "@/features/orders/labels";
+import { ExternalLink, ImageIcon } from "lucide-react";
+import { COURIER_LABEL, COURIER_TRACKING_URL, PAYMENT_METHOD_LABEL } from "@/features/orders/labels";
 import type { OrderDetailDto, OrderTrackingDto } from "@/features/orders/types";
 import { formatPHP } from "@/lib/utils/format";
 import { LocalDate } from "@/components/ui/local-date";
+import { TrackingCopy } from "./tracking-copy";
 import { OrderTimeline } from "./order-timeline";
 import { OrderStatusBadge, PaymentStatusBadge } from "./status-badges";
 
@@ -107,6 +108,31 @@ export function OrderDetailView({
               <p className="mt-3 text-xs text-ink-muted">Pay in cash when your order arrives.</p>
             ) : null}
           </Section>
+
+          {order.trackingNumber && order.courier ? (
+            <Section title="Shipment">
+              <dl className="flex flex-col gap-2">
+                <Row label="Courier">{COURIER_LABEL[order.courier]}</Row>
+                <Row label="Tracking no.">
+                  <TrackingCopy value={order.trackingNumber} />
+                </Row>
+                {order.shippedAt ? (
+                  <Row label="Shipped">
+                    <LocalDate value={order.shippedAt} />
+                  </Row>
+                ) : null}
+              </dl>
+              <a
+                href={COURIER_TRACKING_URL[order.courier]}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-brand underline-offset-2 hover:underline"
+              >
+                Track on {COURIER_LABEL[order.courier]}
+                <ExternalLink aria-hidden className="size-4" />
+              </a>
+            </Section>
+          ) : null}
 
           {"shipping" in order ? (
             <Section title="Shipping">

@@ -29,6 +29,10 @@ export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 export const PAYMENT_METHODS = ["cod", "maya"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
+/** Supported couriers for shipment tracking (labels live in features/orders/labels.ts). */
+export const COURIERS = ["jnt_express"] as const;
+export type Courier = (typeof COURIERS)[number];
+
 export const PRODUCT_STATUSES = ["active", "inactive", "archived"] as const;
 export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
 

@@ -26,7 +26,7 @@ import {
   type OrderStatusHistory,
   type Product,
 } from "@/lib/db/schema";
-import { STORE_TIME_ZONE, type OrderStatus, type PaymentMethod, type PaymentStatus } from "@/lib/domain/constants";
+import { STORE_TIME_ZONE, type Courier, type OrderStatus, type PaymentMethod, type PaymentStatus } from "@/lib/domain/constants";
 import { escapeLike } from "@/lib/utils/sql";
 
 // ---------------------------------------------------------------- products
@@ -151,6 +151,23 @@ export async function setOrderStatus(
   status: OrderStatus,
 ): Promise<void> {
   await tx.update(orders).set({ status }).where(eq(orders.id, orderId));
+}
+
+/** Move to `shipped` and record the courier shipment (D16) in one update. */
+export async function setOrderShipped(
+  tx: DbOrTx,
+  orderId: string,
+  shipment: { courier: Courier; trackingNumber: string },
+): Promise<void> {
+  await tx
+    .update(orders)
+    .set({
+      status: "shipped",
+      courier: shipment.courier,
+      trackingNumber: shipment.trackingNumber,
+      shippedAt: new Date(),
+    })
+    .where(eq(orders.id, orderId));
 }
 
 export async function setPaymentStatus(

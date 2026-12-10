@@ -224,6 +224,13 @@ describe("error paths create no proposal (AI-09)", () => {
     await expectRejected("propose_set_order_status", { orders: [f.pending.orderNumber, f.delivered.orderNumber], status: "processing" }, /cannot move/);
   });
 
+  it("refuses to propose shipped (needs a J&T tracking number, D16): no proposal, points to the order page", async () => {
+    const f = await fixtures();
+    const msg = await expectRejected("propose_set_order_status", { orders: [f.processing.orderNumber], status: "shipped" }, /tracking number/i);
+    expect(msg).toMatch(/Mark shipped/);
+    expect((await allProposals(db)).length).toBe(0);
+  });
+
   it("no-ops: same status, same values", async () => {
     await fixtures();
     await expectRejected("propose_set_category_status", { category: "snacks", status: "active" }, /already active/);

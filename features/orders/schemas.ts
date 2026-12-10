@@ -3,6 +3,7 @@
 // Client-sent prices are never part of these schemas (ORD-13).
 import { z } from "zod";
 import {
+  COURIERS,
   ORDER_STATUSES,
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
@@ -104,11 +105,47 @@ export const cancelOrderSchema = z.object({
 });
 export type CancelOrderInput = z.input<typeof cancelOrderSchema>;
 
-export const updateOrderStatusSchema = z.object({
-  orderId: z.uuid("Invalid order."),
-  status: z.enum(ORDER_STATUSES),
-  note: z.string().trim().max(300, "Note is too long.").optional(),
+/** Courier tracking number: trimmed, uppercased, 6-30 letters/digits/hyphens (D16). */
+export const trackingNumberSchema = z
+  .string("Enter the J&T tracking number.")
+  .trim()
+  .toUpperCase()
+  .min(6, "Tracking number must be at least 6 characters.")
+  .max(30, "Tracking number must be 30 characters or fewer.")
+  .regex(/^[A-Z0-9-]+$/, "Use only letters, numbers and hyphens.");
+
+export const shipmentSchema = z.object({
+  courier: z.enum(COURIERS, "Choose a courier."),
+  trackingNumber: trackingNumberSchema,
 });
+export type ShipmentInput = z.input<typeof shipmentSchema>;
+export type ParsedShipment = z.output<typeof shipmentSchema>;
+
+export const updateOrderStatusSchema = z
+  .object({
+    orderId: z.uuid("Invalid order."),
+    status: z.enum(ORDER_STATUSES),
+    note: z.string().trim().max(300, "Note is too long.").optional(),
+    /** Status the caller saw; the server rejects the change if the order moved on. */
+    expectedStatus: z.enum(ORDER_STATUSES).optional(),
+    /** Required when shipping, rejected otherwise (D16). */
+    shipment: shipmentSchema.optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.status === "shipped" && !v.shipment) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["shipment", "trackingNumber"],
+        message: "Enter the J&T tracking number.",
+      });
+    } else if (v.status !== "shipped" && v.shipment) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["shipment", "trackingNumber"],
+        message: "Tracking details can only be set when shipping an order.",
+      });
+    }
+  });
 export type UpdateOrderStatusInput = z.input<typeof updateOrderStatusSchema>;
 
 export const updatePaymentStatusSchema = z.object({

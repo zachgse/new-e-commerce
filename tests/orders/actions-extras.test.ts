@@ -436,7 +436,7 @@ describe("syncMayaPaymentAction (return-path reconciliation)", () => {
     const res = await syncMayaPaymentAction({ orderId: order.id });
     expect(res).toEqual({
       ok: true,
-      data: { orderId: order.id, outcome: "paid", changed: true, paymentStatus: "paid", orderStatus: "pending" },
+      data: { orderId: order.id, outcome: "paid", changed: true, paymentStatus: "paid", orderStatus: "processing" },
     });
   });
 

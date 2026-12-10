@@ -5,6 +5,7 @@ import { formatPHP } from "@/lib/utils/format";
 import { LocalDate } from "@/components/ui/local-date";
 import { OrderStatusBadge, PaymentStatusBadge } from "@/components/orders/status-badges";
 import { cn } from "@/lib/utils/cn";
+import { OrderRowAction } from "./order-row-action";
 
 const th = "px-3 py-2.5 font-medium";
 
@@ -34,6 +35,7 @@ export function AdminOrderTable({
             <th scope="col" className={th}>Status</th>
             <th scope="col" className={th}>Payment</th>
             {compact ? null : <th scope="col" className={th}>Method</th>}
+            {compact ? null : <th scope="col" className={th}>Action</th>}
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
@@ -61,6 +63,11 @@ export function AdminOrderTable({
               </td>
               {compact ? null : (
                 <td className="px-3 py-2 whitespace-nowrap">{PAYMENT_METHOD_LABEL[o.paymentMethod]}</td>
+              )}
+              {compact ? null : (
+                <td className="px-3 py-2 whitespace-nowrap">
+                  <OrderRowAction orderId={o.id} orderNumber={o.orderNumber} status={o.status} />
+                </td>
               )}
             </tr>
           ))}

@@ -399,6 +399,13 @@ unset) and never logs the password. Plaintext passwords are never stored.
     it must `UPDATE orders SET stock_restored_at = now() WHERE id = $1 AND
     stock_deducted AND stock_restored_at IS NULL` and only restore stock when
     one row was updated.
+-   **Shipment tracking:** nullable `courier` (`varchar(30)`, value from
+    `COURIERS` in `lib/domain/constants.ts`, currently `jnt_express`),
+    `tracking_number` (`varchar(50)`) and `shipped_at` (`timestamptz`);
+    migration `0005_order_shipment_tracking`. `courier` and `tracking_number`
+    are both null or both set. Tracking info is set when an order moves to
+    `shipped`; the service requires it for new shipped transitions. Older
+    shipped orders may lack it.
 -   **Duplicate submissions:** unique `(user_id, idempotency_key)`; catch the
     unique violation and return the existing order.
 
@@ -415,7 +422,8 @@ unset) and never logs the password. Plaintext passwords are never stored.
     `(user_id, idempotency_key)`; status/payment_status/payment_method in the
     constants sets; all money `>= 0`;
     `total_amount = subtotal + shipping_fee - discount_amount`;
-    `stock_restored_at IS NULL OR stock_deducted`.
+    `stock_restored_at IS NULL OR stock_deducted`;
+    `(tracking_number IS NULL) = (courier IS NULL)` (`orders_tracking_check`).
 -   `order_items`: `quantity > 0`; `unit_price >= 0`; `line_total >= 0`;
     `line_total = unit_price * quantity`.
 -   `order_status_history`: status in the order status set.

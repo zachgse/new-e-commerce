@@ -5,6 +5,7 @@ import type { Order } from "@/lib/db/schema";
 import {
   CUSTOMER_CANCELLABLE_STATUSES,
   canTransition,
+  type Courier,
   type OrderStatus,
   type PaymentStatus,
 } from "@/lib/domain/constants";
@@ -26,8 +27,10 @@ import {
   type PaymentProvider,
 } from "@/features/payments";
 import { canTransitionPayment } from "../payment-transitions";
+import { COURIER_LABEL } from "../labels";
 import {
   ITEM_ERROR_PREFIX,
+  shipmentSchema,
   createOrderSchema,
   type CreateOrderInput,
 } from "../schemas";
@@ -51,6 +54,7 @@ import {
   getOrderById,
   hasHistoryNote,
   lockProducts,
+  setOrderShipped,
   setOrderStatus,
   setPaymentStatus,
 } from "../repositories/order-repository";
@@ -359,9 +363,19 @@ export async function updateOrderStatus(
   orderId: string,
   to: OrderStatus,
   note?: string,
-  options: { expected?: ExpectedOrderState; audit?: AuditContext } = {},
+  options: {
+    expected?: ExpectedOrderState;
+    audit?: AuditContext;
+    /** Required when moving to shipped (D16); rejected for any other status. */
+    shipment?: { courier: Courier; trackingNumber: string };
+  } = {},
 ): Promise<{ orderId: string; status: OrderStatus; changed: boolean; stockRestored: boolean }> {
   assertAdminActor(actor);
+  if (to !== "shipped" && options.shipment) {
+    throw new ValidationError("Tracking details can only be set when shipping an order.", {
+      "shipment.trackingNumber": "Tracking details can only be set when shipping an order.",
+    });
+  }
   if (to === "cancelled") {
     const r = await cancelInternal(db, actor, orderId, {
       reason: note,
@@ -381,17 +395,41 @@ export async function updateOrderStatus(
     if (!canTransition(from, to)) {
       throw new ConflictError(`An order cannot move from ${from} to ${to}.`);
     }
-    await setOrderStatus(tx, orderId, to);
+    // Shipping needs a courier and tracking number (D16); checked after the
+    // stale-state and transition guards so those errors keep precedence.
+    let shipment: { courier: Courier; trackingNumber: string } | undefined;
+    if (to === "shipped") {
+      const parsed = shipmentSchema.safeParse(options.shipment);
+      if (!parsed.success) {
+        throw new ValidationError("Enter the J&T tracking number.", {
+          "shipment.trackingNumber": options.shipment
+            ? (parsed.error.issues[0]?.message ?? "Enter the J&T tracking number.")
+            : "Enter the J&T tracking number.",
+        });
+      }
+      shipment = parsed.data;
+    }
+    const trimmed = note?.trim();
+    let historyNote: string | null = trimmed || null;
+    const changes: Record<string, readonly [unknown, unknown]> = { status: [from, to] };
+    if (shipment) {
+      await setOrderShipped(tx, orderId, shipment);
+      const shipNote = `Shipped via ${COURIER_LABEL[shipment.courier]}, tracking no. ${shipment.trackingNumber}`;
+      historyNote = trimmed ? `${shipNote}. ${trimmed}` : shipNote;
+      changes.courier = [order.courier, shipment.courier];
+      changes.trackingNumber = [order.trackingNumber, shipment.trackingNumber];
+    } else {
+      await setOrderStatus(tx, orderId, to);
+    }
     await insertHistory(tx, {
       orderId,
       status: to,
-      note: note?.trim() || null,
+      note: historyNote,
       changedBy: actor.id,
     });
-    const trimmed = note?.trim();
     await auditAdminOrder(tx, actor, order, {
       action: "order.status_change",
-      changes: { status: [from, to] },
+      changes,
       metadata: trimmed ? { note: trimmed } : null,
       audit: options.audit,
     });
@@ -423,9 +461,21 @@ export async function updatePaymentStatus(
       note: `Payment status changed: ${from} -> ${to}.`,
       changedBy: actor.id,
     });
+    const changes: Record<string, readonly [unknown, unknown]> = { paymentStatus: [from, to] };
+    // D16: a paid pending order moves on to processing in the same transaction.
+    if (to === "paid" && order.status === "pending") {
+      await setOrderStatus(tx, orderId, "processing");
+      await insertHistory(tx, {
+        orderId,
+        status: "processing",
+        note: "Payment received; order is now being processed.",
+        changedBy: actor.id,
+      });
+      changes.status = ["pending", "processing"];
+    }
     await auditAdminOrder(tx, actor, order, {
       action: "order.payment_status_change",
-      changes: { paymentStatus: [from, to] },
+      changes,
       audit: options.audit,
     });
     return { orderId, paymentStatus: to, changed: true };
@@ -465,13 +515,18 @@ export async function markOrderPaidByMaya(
       return "amount_mismatch";
     }
     await setPaymentStatus(tx, order.id, "paid");
+    // D16: a paid pending order moves on to processing in the same transaction.
+    const startProcessing = order.status === "pending";
+    if (startProcessing) await setOrderStatus(tx, order.id, "processing");
     await insertHistory(tx, {
       orderId: order.id,
-      status: order.status as OrderStatus,
+      status: startProcessing ? "processing" : (order.status as OrderStatus),
       note:
         order.status === "cancelled"
           ? "Payment confirmed by Maya after the order was cancelled; an admin must refund it."
-          : "Payment confirmed by Maya.",
+          : startProcessing
+            ? "Payment confirmed by Maya; order is now being processed."
+            : "Payment confirmed by Maya.",
       changedBy: null,
     });
     await addDuplicatePaymentNote(tx, order, event.paidCount ?? 1);

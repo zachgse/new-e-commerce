@@ -89,15 +89,17 @@ function stub(state: PaymentState | (() => PaymentState | Promise<PaymentState>)
 const paidState = (amountCents = 10000, currency = "PHP"): PaymentState => ({ status: "paid", amountCents, currency });
 
 describe("markOrderPaidByMaya (ORD-11, ORD-12)", () => {
-  it("marks an unpaid maya order paid; order status unchanged; history written by system", async () => {
+  it("marks an unpaid maya order paid and moves pending to processing (D16); history written by system", async () => {
     const o = await mayaOrder();
     expect(await markOrderPaidByMaya(asDb(db), { orderId: o.orderId, amountCents: 10000, currency: "PHP" })).toBe("paid");
     const row = await getOrder(db, o.orderId);
     expect(row.paymentStatus).toBe("paid");
-    expect(row.status).toBe("pending");
+    expect(row.status).toBe("processing");
     const hist = await historyOf(db, o.orderId);
     expect(hist).toHaveLength(2);
-    expect(hist.find((x) => x.changedBy === null)?.note).toMatch(/Maya/);
+    const sys = hist.find((x) => x.changedBy === null);
+    expect(sys?.status).toBe("processing");
+    expect(sys?.note).toBe("Payment confirmed by Maya; order is now being processed.");
   });
 
   it("currency comparison is case-insensitive", async () => {
@@ -283,18 +285,18 @@ describe("double payment flagging (ORD-11, ORD-12)", () => {
     expect(await dup.json()).toMatchObject({ note: "settled" });
     expect((await notesOf(o.orderId)).filter((n) => n === DUP_NOTE(2))).toHaveLength(1);
     expect(h.revalidatePath).not.toHaveBeenCalled();
-    expect(await getOrder(db, o.orderId)).toMatchObject({ status: "pending", paymentStatus: "paid" });
+    expect(await getOrder(db, o.orderId)).toMatchObject({ status: "processing", paymentStatus: "paid" });
   });
 });
 
 describe("reconcileMayaPayment (ORD-11, ORD-12, INV-06/07, D6)", () => {
-  it("paid -> payment_status paid with system history; order status and stock untouched", async () => {
+  it("paid -> payment_status paid and pending moves to processing with system history; stock untouched", async () => {
     const o = await mayaOrder();
     const p = stub(paidState());
     const r = await reconcileMayaPayment(asDb(db), o.orderId, p);
     expect(r).toEqual({ outcome: "paid", changed: true, stockRestored: false });
     const row = await getOrder(db, o.orderId);
-    expect(row).toMatchObject({ paymentStatus: "paid", status: "pending" });
+    expect(row).toMatchObject({ paymentStatus: "paid", status: "processing" });
     expect(await stockOf(db, o.product.id)).toBe(8);
     expect((await historyOf(db, o.orderId)).some((x) => x.changedBy === null && /Maya/.test(x.note ?? ""))).toBe(true);
   });
@@ -582,7 +584,7 @@ describe("maya webhook route (ORD-12, D4)", () => {
     h.provider = stub(paidState());
     const res = await POST(hook({ requestReferenceNumber: o.orderId, status: "PAYMENT_FAILED" }));
     expect(await res.json()).toMatchObject({ note: "paid" });
-    expect(await getOrder(db, o.orderId)).toMatchObject({ status: "pending", paymentStatus: "paid" });
+    expect(await getOrder(db, o.orderId)).toMatchObject({ status: "processing", paymentStatus: "paid" });
     expect(await stockOf(db, o.product.id)).toBe(8);
   });
 

@@ -13,6 +13,7 @@ import {
   updateOrderStatusAction,
   updatePaymentStatusAction,
 } from "@/features/orders/actions";
+import { ShipOrderModal } from "./ship-order-modal";
 import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/features/orders/labels";
 import { PAYMENT_STATUS_TRANSITIONS } from "@/features/orders/payment-transitions";
 import {
@@ -27,10 +28,13 @@ import {
  */
 export function OrderAdminControls({
   orderId,
+  orderNumber,
   status,
   paymentStatus,
 }: {
   orderId: string;
+  /** Shown in the ship dialog title. */
+  orderNumber?: string;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
 }) {
@@ -41,6 +45,7 @@ export function OrderAdminControls({
   const [nextPayment, setNextPayment] = useState("");
   const [note, setNote] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [shipping, setShipping] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const nextStatuses = ORDER_STATUS_TRANSITIONS[status].filter((s) => s !== "cancelled");
@@ -65,6 +70,11 @@ export function OrderAdminControls({
 
   function changeStatus() {
     if (!nextStatus) return;
+    // Shipping needs a courier and tracking number (D16): collect them in a dialog.
+    if (nextStatus === "shipped") {
+      setShipping(true);
+      return;
+    }
     startTransition(async () => {
       const res = await updateOrderStatusAction({
         orderId,
@@ -187,6 +197,20 @@ export function OrderAdminControls({
           </div>
         </div>
       </div>
+
+      {shipping ? (
+        <ShipOrderModal
+          orderId={orderId}
+          orderNumber={orderNumber ?? ""}
+          expectedStatus={status}
+          initialNote={note}
+          onClose={() => setShipping(false)}
+          onShipped={() => {
+            setNextStatus("");
+            setNote("");
+          }}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={confirmCancel}

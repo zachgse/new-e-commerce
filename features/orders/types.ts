@@ -2,6 +2,7 @@
 // Money is integer cents; dates are ISO-8601 UTC strings. Day boundaries ("today", report days) are
 // Asia/Manila (STORE_TIME_ZONE).
 import type {
+  Courier,
   OrderStatus,
   PaymentMethod,
   PaymentStatus,
@@ -54,6 +55,10 @@ export type OrderDetailDto = OrderSummaryDto & {
   discountCents: number;
   shipping: { name: string; phone: string; address: string };
   notes: string | null;
+  /** Shipment (D16); null until shipped, and for orders shipped before tracking existed. */
+  courier: Courier | null;
+  trackingNumber: string | null;
+  shippedAt: string | null;
   items: OrderItemDto[];
   history: OrderHistoryDto[];
   /** True when the viewer (owner) may cancel it themselves right now. */
@@ -78,6 +83,9 @@ export type OrderTrackingDto = Pick<
   | "subtotalCents"
   | "shippingFeeCents"
   | "discountCents"
+  | "courier"
+  | "trackingNumber"
+  | "shippedAt"
   | "items"
   | "history"
 >;

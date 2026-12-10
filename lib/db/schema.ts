@@ -232,6 +232,11 @@ export const orders = pgTable(
     shippingPhone: varchar("shipping_phone", { length: 30 }).notNull(),
     shippingAddress: text("shipping_address").notNull(),
     notes: text("notes"),
+    // Shipment tracking, set when the order moves to shipped. Nullable: older
+    // shipped orders have none; the service requires it for new transitions.
+    courier: varchar("courier", { length: 30 }),
+    trackingNumber: varchar("tracking_number", { length: 50 }),
+    shippedAt: timestamp("shipped_at", { withTimezone: true }),
     // Inventory idempotency markers (INV-06/07, D6).
     stockDeducted: boolean("stock_deducted").notNull().default(false),
     stockRestoredAt: timestamp("stock_restored_at", { withTimezone: true }),
@@ -271,6 +276,10 @@ export const orders = pgTable(
     check(
       "orders_stock_restore_check",
       sql`${t.stockRestoredAt} is null or ${t.stockDeducted}`,
+    ),
+    check(
+      "orders_tracking_check",
+      sql`(${t.trackingNumber} is null) = (${t.courier} is null)`,
     ),
   ],
 );
