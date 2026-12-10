@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import Image from "next/image";
 import { ImageIcon } from "lucide-react";
 import { PAYMENT_METHOD_LABEL } from "@/features/orders/labels";
-import type { OrderDetailDto } from "@/features/orders/types";
+import type { OrderDetailDto, OrderTrackingDto } from "@/features/orders/types";
 import { formatPHP } from "@/lib/utils/format";
 import { LocalDate } from "@/components/ui/local-date";
 import { OrderTimeline } from "./order-timeline";
@@ -26,12 +26,15 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Read-only order view (info, items, payment, shipping, timeline). */
+/**
+ * Read-only order view (info, items, payment, shipping, timeline). A public
+ * tracking order (OrderTrackingDto) has no shipping section.
+ */
 export function OrderDetailView({
   order,
   actions,
 }: {
-  order: OrderDetailDto;
+  order: OrderDetailDto | OrderTrackingDto;
   /** Rendered next to the title (e.g. the cancel button). */
   actions?: ReactNode;
 }) {
@@ -105,20 +108,22 @@ export function OrderDetailView({
             ) : null}
           </Section>
 
-          <Section title="Shipping">
-            <address className="text-sm not-italic">
-              <p className="font-medium">{order.shipping.name}</p>
-              <p className="whitespace-pre-line text-ink-muted">{order.shipping.address}</p>
-              <p className="mt-1">{order.shipping.phone}</p>
-              <p className="text-ink-muted">{order.contactEmail}</p>
-            </address>
-            {order.notes ? (
-              <p className="mt-3 border-t border-line pt-3 text-sm">
-                <span className="text-ink-muted">Notes: </span>
-                {order.notes}
-              </p>
-            ) : null}
-          </Section>
+          {"shipping" in order ? (
+            <Section title="Shipping">
+              <address className="text-sm not-italic">
+                <p className="font-medium">{order.shipping.name}</p>
+                <p className="whitespace-pre-line text-ink-muted">{order.shipping.address}</p>
+                <p className="mt-1">{order.shipping.phone}</p>
+                <p className="text-ink-muted">{order.contactEmail}</p>
+              </address>
+              {order.notes ? (
+                <p className="mt-3 border-t border-line pt-3 text-sm">
+                  <span className="text-ink-muted">Notes: </span>
+                  {order.notes}
+                </p>
+              ) : null}
+            </Section>
+          ) : null}
         </div>
       </div>
     </div>

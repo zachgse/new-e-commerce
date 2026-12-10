@@ -12,6 +12,7 @@ import {
   listOrders,
   listOrdersForUser,
   lookupGuestOrder,
+  trackOrderByNumber,
 } from "@/features/orders/services/order-queries";
 import { ForbiddenError, NotFoundError } from "@/lib/errors";
 import { insertOrder, insertProduct, insertUser, truncateAll, type TestDb } from "../helpers/db";
@@ -187,6 +188,47 @@ describe("lookupGuestOrder (D11)", () => {
       expect(await rejection(lookupGuestOrder(asDb(db), { orderNumber, email: "guest@example.com" }))).toBeInstanceOf(NotFoundError);
     }
     expect(o.orderNumber).toBe("PB-000001");
+  });
+});
+
+describe("trackOrderByNumber (public tracking)", () => {
+  it("finds an order by number alone (case-insensitive) and returns no contact or shipping details", async () => {
+    const g = await insertUser(db, { isAnonymous: true });
+    const o = await place(g.id, 2, { contactEmail: "guest@example.com" });
+    const t = await trackOrderByNumber(asDb(db), { orderNumber: ` ${o.orderNumber.toLowerCase()} ` });
+    expect(t.orderNumber).toBe(o.orderNumber);
+    expect(t.status).toBe("pending");
+    expect(t.items).toHaveLength(1);
+    expect(t.history.length).toBeGreaterThan(0);
+    expect(Object.keys(t).sort()).toEqual(
+      [
+        "createdAt",
+        "discountCents",
+        "history",
+        "itemCount",
+        "items",
+        "orderNumber",
+        "paymentMethod",
+        "paymentStatus",
+        "shippingFeeCents",
+        "status",
+        "subtotalCents",
+        "totalCents",
+      ].sort(),
+    );
+    expect(JSON.stringify(t)).not.toContain("guest@example.com");
+  });
+
+  it("unknown, wildcard, or malformed numbers fail with the same NotFound", async () => {
+    const g = await insertUser(db, { isAnonymous: true });
+    await place(g.id);
+    const messages = new Set<string>();
+    for (const orderNumber of ["PB-999999", "PB-%", "%", "", "x".repeat(60)]) {
+      const e = await rejection(trackOrderByNumber(asDb(db), { orderNumber }));
+      expect(e).toBeInstanceOf(NotFoundError);
+      messages.add(e.message);
+    }
+    expect(messages.size).toBe(1);
   });
 });
 

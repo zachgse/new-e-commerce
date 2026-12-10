@@ -58,7 +58,7 @@ Route: /
 - Trending products
 - Category slider
 - Big banner follow us 
-- Join section with input
+- Track your order section
 - Footer
 
 #### Header
@@ -89,9 +89,10 @@ Route: /
 - Section is titled "Follow us on instagram"
 - Full width image banner
 
-#### Join section with input
-- Section title with small description below
-- Add a form with email input and button beside
+#### Track your order section
+- Section title with small description below (for guest checkouts)
+- Order number input with a "Find order" button beside
+- Submitting opens `/orders/track/[orderNumber]`: status, payment, items, totals, and timeline only (no name, phone, address, email, or notes, since order numbers are sequential). Full details still need order number + email at `/orders/lookup`
 
 ### 3.2 Product listing
 

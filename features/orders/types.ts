@@ -62,6 +62,26 @@ export type OrderDetailDto = OrderSummaryDto & {
   viewerIsAdmin: boolean;
 };
 
+/**
+ * Public tracking view, reachable with the order number alone. Order numbers
+ * are sequential, so this carries no contact or shipping details.
+ */
+export type OrderTrackingDto = Pick<
+  OrderDetailDto,
+  | "orderNumber"
+  | "status"
+  | "paymentStatus"
+  | "paymentMethod"
+  | "totalCents"
+  | "itemCount"
+  | "createdAt"
+  | "subtotalCents"
+  | "shippingFeeCents"
+  | "discountCents"
+  | "items"
+  | "history"
+>;
+
 export type Paginated<T> = {
   items: T[];
   total: number;

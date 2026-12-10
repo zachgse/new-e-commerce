@@ -345,6 +345,14 @@ export async function listOrdersAdmin(
   return { rows: rows as OrderListRow[], total: count?.n ?? 0 };
 }
 
+export async function findOrderByNumber(
+  db: DbOrTx,
+  orderNumber: string,
+): Promise<Order | undefined> {
+  const [row] = await db.select().from(orders).where(eq(orders.orderNumber, orderNumber)).limit(1);
+  return row;
+}
+
 export async function findOrderByNumberAndEmail(
   db: DbOrTx,
   orderNumber: string,

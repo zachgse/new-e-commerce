@@ -16,9 +16,11 @@ import {
   adminOrderQuerySchema,
   guestLookupSchema,
   quoteCartSchema,
+  trackOrderSchema,
   type AdminOrderQuery,
   type QuoteCartInput,
   type GuestLookupInput,
+  type TrackOrderInput,
 } from "../schemas";
 import type {
   AdminOrderRowDto,
@@ -26,9 +28,11 @@ import type {
   OrderDetailDto,
   OrderStats,
   OrderSummaryDto,
+  OrderTrackingDto,
   Paginated,
 } from "../types";
 import {
+  findOrderByNumber,
   findOrderByNumberAndEmail,
   getActiveProductsByIds,
   getHistoryForOrder,
@@ -149,6 +153,35 @@ export async function lookupGuestOrder(
   const order = await findOrderByNumberAndEmail(db, parsed.data.orderNumber, parsed.data.email);
   if (!order) throw new NotFoundError("We could not find an order with those details.");
   return buildDetail(db, order, { customerCanCancel: false, viewerIsAdmin: false });
+}
+
+/**
+ * Public tracking by order number alone. Order numbers are guessable, so the
+ * result is an explicit whitelist: no email, name, phone, address, or notes.
+ */
+export async function trackOrderByNumber(
+  db: Database,
+  input: TrackOrderInput,
+): Promise<OrderTrackingDto> {
+  const parsed = trackOrderSchema.safeParse(input);
+  if (!parsed.success) throw new NotFoundError("We could not find an order with that number.");
+  const order = await findOrderByNumber(db, parsed.data.orderNumber);
+  if (!order) throw new NotFoundError("We could not find an order with that number.");
+  const d = await buildDetail(db, order, { customerCanCancel: false, viewerIsAdmin: false });
+  return {
+    orderNumber: d.orderNumber,
+    status: d.status,
+    paymentStatus: d.paymentStatus,
+    paymentMethod: d.paymentMethod,
+    totalCents: d.totalCents,
+    itemCount: d.itemCount,
+    createdAt: d.createdAt,
+    subtotalCents: d.subtotalCents,
+    shippingFeeCents: d.shippingFeeCents,
+    discountCents: d.discountCents,
+    items: d.items,
+    history: d.history,
+  };
 }
 
 /** Current price/stock of active products for the checkout review (display only). */

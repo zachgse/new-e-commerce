@@ -5,7 +5,7 @@ import { ArrowRight } from "lucide-react";
 import { InstagramIcon } from "@/components/layout/social-icons";
 import { CategorySlider } from "@/components/home/category-slider";
 import { HeroCarousel, type HeroSlide } from "@/components/home/hero-carousel";
-import { JoinForm } from "@/components/home/join-form";
+import { TrackOrderForm } from "@/components/home/track-order-form";
 import { ProductGrid, ProductGridSkeleton } from "@/components/products/product-grid";
 import { buttonClasses } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -122,14 +122,14 @@ export default function Home() {
         </div>
       </section>
 
-      <section aria-labelledby="join-heading" className="mx-auto w-full max-w-6xl px-6 py-16 text-center sm:px-10">
-        <h2 id="join-heading" className="text-2xl font-bold">
-          Join our community
+      <section id="track-order" aria-labelledby="track-heading" className="mx-auto w-full max-w-6xl scroll-mt-20 px-6 py-16 text-center sm:px-10">
+        <h2 id="track-heading" className="text-2xl font-bold">
+          Track your order
         </h2>
         <p className="mx-auto mt-2 mb-6 max-w-md text-ink-muted">
-          Get news about new arrivals and special offers straight to your inbox.
+          Checked out as a guest? Enter your order number to see its status.
         </p>
-        <JoinForm />
+        <TrackOrderForm />
       </section>
     </>
   );

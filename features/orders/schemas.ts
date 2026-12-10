@@ -117,16 +117,22 @@ export const updatePaymentStatusSchema = z.object({
 });
 export type UpdatePaymentStatusInput = z.input<typeof updatePaymentStatusSchema>;
 
+const orderNumberSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .min(3, "Enter your order number.")
+  .max(50, "Order number is too long.");
+
 export const guestLookupSchema = z.object({
-  orderNumber: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .min(3, "Enter your order number.")
-    .max(50, "Order number is too long."),
+  orderNumber: orderNumberSchema,
   email: contactEmailSchema,
 });
 export type GuestLookupInput = z.input<typeof guestLookupSchema>;
+
+/** Public tracking by order number alone (status only, no contact details). */
+export const trackOrderSchema = z.object({ orderNumber: orderNumberSchema });
+export type TrackOrderInput = z.input<typeof trackOrderSchema>;
 
 /** Admin order list filters (URL params -> typed). */
 export const adminOrderQuerySchema = z.object({
