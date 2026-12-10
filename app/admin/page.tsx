@@ -51,7 +51,7 @@ function DashboardSkeleton() {
           <Skeleton key={i} className="h-24" />
         ))}
       </div>
-      <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Skeleton className="h-72" />
         <Skeleton className="h-72" />
       </div>
@@ -81,7 +81,7 @@ async function DashboardContent() {
           averageOrderCents: summary.averageOrderCents,
         }}
       />
-      <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Panel title="Sales last 14 days">
           <SalesChart points={sales} />
         </Panel>
@@ -89,7 +89,7 @@ async function DashboardContent() {
           <StatusBreakdown counts={stats.countsByStatus} />
         </Panel>
       </div>
-      <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Panel
           title="Recent orders"
           action={
