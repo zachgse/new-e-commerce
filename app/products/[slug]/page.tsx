@@ -25,7 +25,11 @@ export async function generateMetadata({
   return {
     title: product.name,
     description: product.description?.slice(0, 160) ?? `Buy ${product.name} on Pasabuy.`,
-    openGraph: product.image ? { images: [product.image] } : undefined,
+    // Without a photo, inherit the root openGraph (cart image). With one, a child openGraph
+    // replaces the parent's, so repeat the site-wide fields.
+    openGraph: product.image
+      ? { type: "website", siteName: "Pasabuy", locale: "en_PH", images: [product.image] }
+      : undefined,
   };
 }
 

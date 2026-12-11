@@ -20,12 +20,26 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// Read process.env directly: getEnv() validates every variable, which would fail the build
+// when unrelated ones are missing. Same precedence as features/notifications/order-emails.ts.
+const siteUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.BETTER_AUTH_URL || undefined;
+
 export const metadata: Metadata = {
+  metadataBase: siteUrl ? new URL(siteUrl) : undefined,
+  applicationName: "Pasabuy",
   title: {
     default: "Pasabuy",
     template: "%s · Pasabuy",
   },
   description: "Browse, order, and track your Pasabuy purchases.",
+  // No title/description here: child pages inherit this object, and Next then falls back to
+  // each page's own. No images or url either: the opengraph-image file supplies the image.
+  openGraph: {
+    type: "website",
+    siteName: "Pasabuy",
+    locale: "en_PH",
+  },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
