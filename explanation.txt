@@ -1,0 +1,758 @@
+PASABUY - HOW EACH FEATURE WORKS
+================================
+
+Pasabuy is an online store with two sides: a storefront where customers browse, pay
+and track orders, and an admin dashboard where staff manage products, orders and users.
+
+Each feature below has four parts:
+  What it does   the feature in one or two sentences
+  Flow           what happens, step by step
+  Tech           the tools it uses and why
+  Files          where to find the code
+
+
+CONTENTS
+--------
+  A. Foundation
+     A1. Tech stack
+     A2. How a request travels through the app
+     A3. Database
+
+  B. Storefront
+     B1.  Home page
+     B2.  Product listing and filters
+     B3.  Live search in the header
+     B4.  Product page
+     B5.  Cart
+     B6.  Customer sign-in and guests
+     B7.  Checkout form
+     B8.  Philippine address dropdowns
+     B9.  Maya payment and order creation
+     B10. My orders and order details
+     B11. Guest order lookup and public tracking
+     B12. Confirming receipt and automatic delivery
+     B13. Shopping assistant (AI chat)
+
+  C. Admin
+     C1. Admin sign-in and access control
+     C2. Dashboard
+     C3. Products and stock
+     C4. Categories
+     C5. Orders
+     C6. Users and roles
+     C7. Admin assistant (AI chat that can propose changes)
+     C8. Audit log
+
+  D. Shared services
+     D1. Order emails
+     D2. Image storage
+     D3. Caching
+     D4. Rate limiting
+     D5. Testing
+     D6. Running and deploying
+
+  E. Order and payment statuses
+  F. Current limits
+
+
+================================================================================
+A. FOUNDATION
+================================================================================
+
+A1. TECH STACK
+--------------
+  Next.js 16 (App Router)     Pages, server actions and API routes in one project.
+  React 19                    User interface.
+  TypeScript 5                Type checking across the whole codebase.
+  Tailwind CSS 4              Styling. Theme colors are in app/globals.css.
+  lucide-react, sonner        Icons and toast messages.
+  TanStack Table 8            Sorting, filtering and paging in admin tables.
+  PostgreSQL 17               Main database. Runs in Docker for local development.
+  Drizzle ORM                 Typed database queries. drizzle-kit creates migrations.
+  Better Auth                 Sign-in, sessions and guest accounts.
+  Zod 4                       Validates form input, URLs, env variables and API replies.
+  Maya Checkout               Online payments in Philippine pesos. Called with plain
+                              fetch, no SDK.
+  Google Gemini               Powers both AI assistants, through @google/genai.
+  Nodemailer + Gmail SMTP     Order emails.
+  AWS S3 client               Image uploads to S3-compatible storage such as Supabase.
+  Vitest + PGlite             Automated tests against an in-memory Postgres.
+  Vercel Cron                 Runs the daily auto-delivery job.
+
+
+A2. HOW A REQUEST TRAVELS THROUGH THE APP
+-----------------------------------------
+Reading a page:
+  Page (app/) -> service (features/) -> repository -> PostgreSQL
+
+Changing data:
+  1. A component calls a server action, for example placeOrderAction.
+  2. runAction() wraps the action. It turns known errors into safe messages, and logs
+     unexpected errors on the server so details never reach the browser.
+  3. The action checks who is calling: requireUser() or requireAdmin().
+  4. Zod validates the input.
+  5. The service applies the business rules, inside a database transaction when several
+     rows must change together.
+  6. The repository runs the SQL through Drizzle.
+  7. The action clears the affected caches so pages show the new data.
+
+Two rules apply everywhere:
+  - The browser is never trusted. Prices, totals, roles and payment results are always
+    worked out or checked on the server.
+  - Money is stored as DECIMAL(12,2) and calculated as whole centavos, because
+    JavaScript decimals can produce rounding errors.
+
+Files: lib/actions/run-action.ts, lib/auth/session.ts, lib/errors.ts, lib/domain/money.ts
+
+
+A3. DATABASE
+------------
+Tables:
+  users                     Customers, guests and admins, with role and status.
+  sessions, accounts,       Owned by Better Auth: active logins, linked Google/Facebook
+  verifications             accounts, and the admin password hash.
+  categories                Product categories.
+  products                  Price, stock, status, image and category.
+  orders                    Customer, totals, shipping details, both statuses, tracking.
+  order_items               Products in each order, with a copy of name, image and price.
+  order_status_history      Timeline of every order.
+  admin_assistant_actions   Changes proposed by the admin AI assistant, and the results.
+  admin_audit_logs          Record of admin changes.
+
+The database enforces key rules itself, so a code bug cannot break them: stock cannot go
+below zero, an order total must equal subtotal + shipping - discount, and statuses must
+be on the allowed list.
+
+order_items keeps a copy of the product details, so editing a product later does not
+change past orders. Products and categories are archived, never deleted.
+
+Files: lib/db/schema.ts, drizzle/ (generated migrations), lib/domain/constants.ts
+
+
+================================================================================
+B. STOREFRONT
+================================================================================
+
+B1. HOME PAGE
+-------------
+What it does
+  Shows a hero carousel, trending products, categories and a "Track your order" form.
+
+Flow
+  1. The fixed parts of the page appear immediately.
+  2. Trending products and categories load separately, with placeholders meanwhile.
+  3. Submitting an order number opens the public tracking page (B11).
+
+Tech
+  React Suspense streams the slower sections. Product data comes from the cache (D3).
+  The carousel is custom React and stops autoplay for people who prefer reduced motion.
+
+Files: app/page.tsx, components/home/
+
+
+B2. PRODUCT LISTING AND FILTERS
+-------------------------------
+What it does
+  Lists products, 12 per page, with search, category, price range and sorting.
+
+Flow
+  1. The customer sets filters and clicks Apply.
+  2. The filters go into the URL, for example /products?category=snacks&sort=price_asc.
+  3. The server cleans the URL values. Invalid ones fall back to defaults.
+  4. The database returns the matching page of products and the total count.
+
+  Customers only see a product when all three are true:
+    - the product is active
+    - its stock is above zero
+    - its category is active
+
+Tech
+  next/form submits the filters as a normal GET form, so results can be bookmarked and
+  shared. Zod parses the URL and Drizzle builds the query.
+
+Files: app/products/page.tsx, features/products/schemas/catalog-query.ts,
+       features/products/repositories/product-repository.ts
+
+
+B3. LIVE SEARCH IN THE HEADER
+-----------------------------
+What it does
+  Suggests up to 6 products while the customer types.
+
+Flow
+  1. After 2 or more characters and a 300 ms pause, the browser calls
+     GET /api/products/search?q=...
+  2. The server checks the rate limit, then searches visible products by name.
+  3. The dropdown shows image, name and price. Enter opens the full results page.
+
+Tech
+  A route handler returns JSON. AbortController cancels outdated requests, so an old
+  response never replaces a newer one. The dropdown works with the keyboard.
+
+Files: components/layout/header-search.tsx, app/api/products/search/route.ts
+
+
+B4. PRODUCT PAGE
+----------------
+What it does
+  Shows one product, an add-to-cart panel and related products.
+
+Flow
+  1. The server finds the product by its slug, for example /products/dried-mango-pack.
+  2. If it is hidden, sold out or missing, the customer gets a "not found" page.
+  3. Up to 4 products from the same category load below it.
+  4. Admins do not see the add-to-cart panel.
+
+Tech
+  Cached server components. generateMetadata sets the page title and link preview image.
+
+Files: app/products/[slug]/page.tsx, components/products/
+
+
+B5. CART
+--------
+What it does
+  Holds chosen products. Customers can tick only the items they want to check out.
+
+Flow
+  1. Adding a product saves it in the browser. Quantity is limited to available stock.
+  2. The cart drawer lets the customer change quantities, tick or remove items.
+  3. Only ticked items go to checkout. The rest stay in the cart.
+
+Tech
+  The cart lives in localStorage and is read with React's useSyncExternalStore, which
+  also keeps several open tabs in sync. No account or database row is needed.
+  Cart prices are for display only. The server recalculates them at checkout.
+
+Files: lib/cart/store.ts, lib/cart/cart-provider.tsx, components/cart/
+
+
+B6. CUSTOMER SIGN-IN AND GUESTS
+-------------------------------
+What it does
+  Customers sign in with Google or Facebook, or check out as a guest. They never create
+  a password.
+
+Flow - sign in
+  1. The customer picks Google or Facebook in the header menu.
+  2. The provider confirms who they are and sends them back.
+  3. Better Auth creates or finds the user and starts a session stored in Postgres.
+
+Flow - guest
+  1. When a visitor places an order without signing in, an anonymous account is created
+     in the background, so every order has an owner.
+  2. If the guest signs in later, their orders move to the real account.
+
+Tech
+  Better Auth with its Drizzle adapter and anonymous plugin. Role and status are read
+  from the database on every request, so deactivating someone works immediately.
+  Only Google can link to an existing account with the same email. Facebook does not
+  confirm that the email is verified, so linking it could allow an account takeover.
+
+Files: lib/auth/server.ts, lib/auth/session.ts, components/auth/
+
+
+B7. CHECKOUT FORM
+-----------------
+What it does
+  Takes the customer from cart to payment in four steps.
+
+Flow
+  1. Review cart     Current prices and stock are fetched. Problems are flagged.
+  2. Details         Email, name, phone, address and optional notes.
+  3. Payment method  Maya is the only option.
+  4. Review          The customer clicks "Place order and pay".
+
+  Then:
+  5. A guest session is created if the visitor is not signed in.
+  6. placeOrderAction validates everything again on the server.
+  7. The customer is sent to Maya to pay (B9).
+
+Tech
+  One React component manages the steps. The same Zod schema checks the form in the
+  browser and on the server. An attempt key in sessionStorage identifies each checkout,
+  so a double click or retry cannot create a second order.
+
+Files: components/checkout/checkout-flow.tsx, features/orders/schemas.ts,
+       features/orders/actions.ts
+
+
+B8. PHILIPPINE ADDRESS DROPDOWNS
+--------------------------------
+What it does
+  Lets customers choose Region, Province or independent city, City or municipality, then
+  Barangay, and type the specific address.
+
+Flow
+  1. The browser loads regions, provinces and cities from /api/locations.
+  2. Choosing a city loads its barangays from /api/locations/barangays.
+  3. On submit, the browser sends only the barangay code and the specific address.
+  4. The server looks up the official names and builds the full address text.
+
+Tech
+  Official PSGC data (2025-2Q release) is stored in the project as JSON, so checkout does
+  not depend on an outside service. The order stores the finished address as text.
+
+Files: features/locations/, components/checkout/address-fields.tsx, scripts/build-psgc.ts
+
+
+B9. MAYA PAYMENT AND ORDER CREATION
+-----------------------------------
+What it does
+  Takes payment, and creates the order only after Maya confirms the money was received.
+
+Flow - before payment
+  1. The server checks stock and calculates the total from database prices.
+  2. It creates a Maya checkout that carries the cart, address and total, sealed with a
+     digital signature. Nothing is saved in our database yet.
+  3. The customer is redirected to Maya's payment page.
+
+Flow - after payment
+  4. Two things can report the payment, whichever comes first:
+       - Maya's webhook calls /api/maya/webhook
+       - the success page asks the server to check every few seconds
+  5. Neither one is trusted. The server asks Maya directly using the secret key.
+  6. It checks the signature, reference, amount and currency.
+  7. In one database transaction it locks the products, creates the order and its items,
+     deducts stock and writes the timeline. The order starts as "processing" and "paid".
+  8. The invoice email is sent (D1), and the ordered items leave the cart.
+
+When things go wrong
+  Payment failed or cancelled   No order is created. The cart is kept for another try.
+  Item sold out while paying    The order is saved as cancelled and paid, stock is not
+                                changed, and a note tells an admin to refund.
+  Webhook and success page      Only one order is created. Product locks and unique keys
+  arrive together               in the database prevent duplicates.
+  Customer pays twice           No second order. A refund note is added for an admin.
+
+Tech
+  Maya REST API through fetch with a 10-second timeout. The signature is HMAC-SHA256 from
+  Node's crypto module. It is needed because Maya's public key can create checkouts, so
+  an unsigned total could be forged. Row locks stop two customers from buying the same
+  last item.
+
+Files: features/orders/services/maya-checkout.ts, features/payments/,
+       app/api/maya/webhook/route.ts, components/orders/maya-payment-sync.tsx
+
+
+B10. MY ORDERS AND ORDER DETAILS
+--------------------------------
+What it does
+  Lists the customer's orders and shows each one with items, totals, tracking and a
+  timeline.
+
+Flow
+  1. /orders lists the orders of the current session, 10 per page.
+  2. /orders/[id] opens only for the owner or an admin. Anyone else gets "not found", so
+     the page never reveals that the order exists.
+  3. Buttons depend on the order:
+       - "I received my order" appears when it has shipped
+       - Cancel appears while it is pending
+       - "Pay now" appears on older unpaid Maya orders
+
+  New orders start as "processing", so in practice Cancel and "Pay now" only appear on
+  orders created before the current payment flow (10 December 2026).
+
+Tech
+  Server components read the order directly. Server actions handle the buttons and check
+  ownership again. Cancelling returns stock once, even if the request is repeated.
+
+Files: app/orders/, features/orders/services/order-queries.ts, components/orders/
+
+
+B11. GUEST ORDER LOOKUP AND PUBLIC TRACKING
+-------------------------------------------
+What it does
+  Lets people find an order without signing in.
+
+Flow - full lookup (/orders/lookup)
+  1. The guest enters the order number and the email used at checkout.
+  2. Both must match. The error message never says which one was wrong.
+  3. The full order is shown.
+
+Flow - quick tracking (/orders/track/PB-000123)
+  1. Only the order number is needed.
+  2. The page shows status, items, totals and courier tracking. It hides the name, email,
+     phone and address, because order numbers are easy to guess.
+
+Tech
+  Server action for lookup, server component for tracking. Both are rate limited (D4).
+
+Files: app/orders/lookup/, app/orders/track/, components/orders/lookup-form.tsx
+
+
+B12. CONFIRMING RECEIPT AND AUTOMATIC DELIVERY
+----------------------------------------------
+What it does
+  Moves shipped orders to "delivered". There is no courier API, so the app cannot detect
+  delivery by itself.
+
+Flow
+  An order becomes delivered in one of three ways:
+    - the customer clicks "I received my order"
+    - an admin marks it delivered
+    - 7 days pass after shipping, and the daily job marks it
+
+  The daily job:
+    1. Vercel Cron calls /api/cron/auto-deliver at 2:00 AM Manila time.
+    2. The route checks the secret key.
+    3. Each order is locked and checked again before it changes, up to 500 per run.
+
+Tech
+  Vercel Cron (vercel.json) with a CRON_SECRET bearer token. The job is safe to repeat.
+
+Files: app/api/cron/auto-deliver/route.ts, features/orders/auto-deliver.ts,
+       features/orders/services/order-service.ts
+
+
+B13. SHOPPING ASSISTANT (AI CHAT)
+---------------------------------
+What it does
+  A chat widget that helps customers find products and explains how the store works.
+
+Flow
+  1. The message and recent chat history go to POST /api/assistant.
+  2. Gemini decides whether it needs to search for products.
+  3. If so, the server runs the normal catalog search and returns real names, prices and
+     links to Gemini.
+  4. The answer streams back as it is written.
+
+Tech
+  Google Gemini with function calling. Its only tool is a product search, so it cannot
+  see or change orders, accounts or payments. Chat history stays in the browser's
+  sessionStorage. Without GEMINI_API_KEY, the widget says it is unavailable.
+
+Files: features/assistant/, app/api/assistant/route.ts, components/assistant/
+
+
+================================================================================
+C. ADMIN
+================================================================================
+
+C1. ADMIN SIGN-IN AND ACCESS CONTROL
+------------------------------------
+What it does
+  Lets only active admins into /admin.
+
+Flow
+  1. Admins sign in at /admin-login with email and password, or with Google.
+  2. Access is checked at several points:
+       proxy.ts         Redirects visitors with no session cookie. Convenience only.
+       admin layout     Reads the role from the database. Non-admins see "not found".
+       server actions   Call requireAdmin() on every change.
+       services         Check the admin again before running.
+
+Tech
+  Better Auth. The first admin is created by the seed script, not by a sign-up page.
+  A wrong password and a non-admin email give the same error, so nobody can find out
+  which emails belong to admins.
+
+Files: app/(auth)/admin-login/, proxy.ts, lib/auth/, scripts/seed.ts
+
+
+C2. DASHBOARD
+-------------
+What it does
+  Shows revenue, order counts, average order value, sales for the last 14 days, orders
+  by status, recent orders and low-stock products (5 or fewer left).
+
+Flow
+  1. The server confirms the admin.
+  2. Five reports load at the same time.
+  3. Revenue counts only orders that are paid and not cancelled.
+
+Tech
+  PostgreSQL calculates the totals, using Manila time for day boundaries. The chart is a
+  plain SVG with a table version for screen readers, so no chart library is needed.
+
+Files: app/admin/page.tsx, features/orders/services/order-reports.ts,
+       components/admin/dashboard/
+
+
+C3. PRODUCTS AND STOCK
+----------------------
+What it does
+  Create, edit, activate, deactivate and archive products, including stock and images.
+
+Flow
+  1. All products load once. Searching, sorting and paging then happen in the browser.
+  2. Add or Edit opens a form in a pop-up.
+  3. The server validates the fields and the image, then stores the image.
+  4. The product and its audit entry are saved in one transaction.
+  5. The storefront cache is cleared, so customers see the change.
+
+  If an order changes the stock while an admin is editing it, the save is refused and the
+  admin sees the new number. This prevents overwriting a recent sale.
+
+Tech
+  TanStack Table for the list, FormData for uploads, Zod for validation, and a
+  conditional SQL update for the stock check.
+
+Files: features/products/admin/, components/admin/product-*.tsx
+
+
+C4. CATEGORIES
+--------------
+What it does
+  Create, edit, activate, deactivate and archive categories.
+
+Flow
+  1. Names and slugs must be unique. A blank slug is generated from the name.
+  2. Making a category inactive hides its products from customers.
+  3. A category cannot be archived while it still has non-archived products.
+
+Tech
+  Same pattern as products. Row locks stop someone from adding a product to a category
+  at the moment it is being archived.
+
+Files: features/categories/, components/admin/categories/
+
+
+C5. ORDERS
+----------
+What it does
+  Search and filter orders, change their status, record shipping, and cancel.
+
+Flow
+  1. The list can be filtered by status, payment, date and text, 20 per page.
+  2. Mark shipped requires a J&T Express tracking number and emails the customer.
+  3. Cancelling returns the stock once and emails the customer.
+  4. If a cancelled order was already paid, a "Refund needed" badge appears. The admin
+     refunds in Maya, then sets the payment status to Refunded.
+  5. If someone else changed the order's status first, an outdated screen is rejected.
+
+Tech
+  Filters live in the URL. Each change locks the order row, checks that the move is
+  allowed (section E), and writes the timeline and audit entry in the same transaction.
+
+Files: app/admin/orders/, features/orders/services/order-service.ts,
+       components/admin/orders/
+
+
+C6. USERS AND ROLES
+-------------------
+What it does
+  View users and their orders, change roles, and activate or deactivate accounts.
+
+Flow
+  1. The admin opens a user and changes the role or status.
+  2. The server applies these rules:
+       - admins cannot change their own role or status
+       - the last active admin cannot be removed
+       - guest accounts cannot become admins
+  3. Deactivating a user signs them out everywhere immediately.
+
+Tech
+  The transaction locks all admin rows, so two admins cannot remove each other at the
+  same moment.
+
+Files: app/admin/users/, features/users/
+
+
+C7. ADMIN ASSISTANT (AI CHAT THAT CAN PROPOSE CHANGES)
+------------------------------------------------------
+What it does
+  Answers questions about sales, stock and orders, and prepares changes for approval.
+
+Flow - questions
+  1. The admin asks, for example, "What sold best last week?"
+  2. Gemini picks from a fixed set of report tools. It never writes SQL.
+  3. The server runs the report. The panel shows the result as a table with CSV download.
+
+Flow - changes
+  1. The admin asks, for example, "Set the stock of Dried Mango Pack to 80."
+  2. The server saves a proposal and shows a confirmation card. Nothing changes yet.
+  3. The admin can untick rows, then confirms or cancels within 10 minutes.
+  4. Each row runs through the same services as the admin forms, with its own result.
+     Rows whose data changed since the proposal are skipped.
+
+  It can change: categories, products (new ones start inactive, without an image), order
+  status, cancellations, and payment status of old cash-on-delivery orders.
+  It cannot: mark orders shipped, change users, change Maya payments or upload images.
+
+Tech
+  Google Gemini with function calling. Replies stream as newline-delimited JSON so text,
+  tables and proposals can be mixed. Proposals are stored in admin_assistant_actions and
+  work only once. Gemini never receives customer emails, phone numbers or addresses from
+  the report tools.
+
+Files: features/admin-assistant/, app/api/admin/assistant/route.ts,
+       components/admin/assistant/
+
+
+C8. AUDIT LOG
+-------------
+What it does
+  Shows who changed what, and when, at /admin/audit-log.
+
+Flow
+  1. Each successful admin change saves an entry with the admin, the item, and the old
+     and new values.
+  2. The entry is saved in the same transaction as the change, so one cannot exist
+     without the other.
+  3. Admins can filter by admin, item type, action and date, 50 per page.
+
+Tech
+  PostgreSQL with JSONB for old and new values. Passwords, tokens, phone numbers and
+  addresses are removed before saving. The app never edits or deletes entries.
+
+Files: features/audit-log/, app/admin/audit-log/
+
+
+================================================================================
+D. SHARED SERVICES
+================================================================================
+
+D1. ORDER EMAILS
+----------------
+What it does
+  Emails the customer when an order is paid (invoice), shipped (tracking number) or
+  cancelled (reason and refund note).
+
+Flow
+  1. The order change is saved first.
+  2. The email is then built from the stored order and sent.
+  3. If sending fails, the error is logged and the order is not affected.
+
+Tech
+  Nodemailer through Gmail SMTP, because the project has no domain of its own for an
+  email service. Sending stops waiting after 8 seconds. Without GMAIL_USER and
+  GMAIL_APP_PASSWORD, emails are turned off.
+
+Files: features/notifications/, lib/email/
+
+
+D2. IMAGE STORAGE
+-----------------
+What it does
+  Stores product images, on local disk in development or in a cloud bucket in production.
+
+Flow
+  1. The server checks the size (2 MB maximum) and reads the file's first bytes to
+     confirm it is really a JPEG, PNG, WebP or AVIF. SVG is refused because it can
+     contain scripts.
+  2. The file is saved under a random name, and its address is stored on the product.
+  3. Local files are served by /media/. Cloud files load from the bucket.
+
+Tech
+  One storage interface with two versions. Setting S3_BUCKET switches to S3. Vercel
+  requires S3 because its disk is read-only.
+
+Files: lib/storage/, app/media/[...path]/route.ts
+
+
+D3. CACHING
+-----------
+What it does
+  Keeps product pages fast while still showing changes quickly.
+
+Flow
+  1. Product and category reads are cached and labelled with tags.
+  2. A product edit, category edit, sale or cancellation clears the matching tags.
+  3. The next visitor gets fresh data.
+
+Tech
+  Next.js Cache Components ("use cache", cacheTag, updateTag, revalidateTag). Admin pages,
+  orders and sessions are never cached this way.
+
+Files: features/products/cache.ts, features/products/services/catalog-service.ts,
+       features/orders/after-write.ts
+
+
+D4. RATE LIMITING
+-----------------
+What it does
+  Slows down abuse such as guessing order details or flooding the AI chat.
+
+  Main limits:
+    Header search          60 per minute per IP
+    Shopping assistant     20 per minute per IP
+    Admin assistant        30 per minute per admin
+    Guest order lookup     10 per 10 minutes per IP, 5 per 10 minutes per order number
+    Public tracking        20 per 10 minutes per IP
+    Maya webhook           300 per minute per IP
+
+Tech
+  A small in-memory counter. Each server instance counts separately (see section F).
+
+Files: lib/rate-limit.ts
+
+
+D5. TESTING
+-----------
+What it does
+  Checks business rules, permissions, payments, stock and API routes automatically.
+
+Tech
+  Vitest runs the tests. PGlite provides a real Postgres engine in memory, with the same
+  migrations as production, so no database setup is needed. Separate concurrency tests
+  run against a real Postgres server when TEST_DATABASE_URL is set.
+
+Commands: npm test, npm run lint, npm run typecheck
+Files: tests/, vitest.config.mts, lib/db/testing.ts
+
+
+D6. RUNNING AND DEPLOYING
+-------------------------
+Local setup
+  1. npm install
+  2. Copy .env.example to .env and fill in the values
+  3. npm run db:up         starts PostgreSQL in Docker
+  4. npm run db:migrate    creates the tables
+  5. npm run db:seed       adds the admin, categories and sample products
+  6. npm run dev           opens http://localhost:3000
+
+Required settings
+  DATABASE_URL, BETTER_AUTH_SECRET, BETTER_AUTH_URL, and the Google and Facebook keys.
+  SEED_ADMIN_EMAIL is needed to run the seed script.
+
+Optional settings - the feature is off until these are set
+  MAYA_PUBLIC_KEY, MAYA_SECRET_KEY     Checkout
+  GEMINI_API_KEY                       Both AI assistants
+  GMAIL_USER, GMAIL_APP_PASSWORD       Order emails
+  CRON_SECRET                          Automatic delivery
+  S3_* settings                        Cloud image storage (required on Vercel)
+
+Maya uses its test environment until MAYA_API_BASE_URL is changed.
+In production, use npm run db:seed:admin to create only the admin account.
+
+
+================================================================================
+E. ORDER AND PAYMENT STATUSES
+================================================================================
+
+Order status and payment status are separate, because an order can be cancelled and still
+be paid until it is refunded.
+
+Order status
+  pending     -> processing or cancelled
+  processing  -> shipped or cancelled
+  shipped     -> delivered
+  delivered and cancelled are final.
+
+Payment status (manual changes by an admin)
+  unpaid              -> paid or failed
+  failed              -> paid or unpaid
+  paid                -> refunded or partially refunded
+  partially refunded  -> refunded
+  refunded is final.
+
+A normal new order: paid in Maya -> processing -> shipped -> delivered
+
+
+================================================================================
+F. CURRENT LIMITS
+================================================================================
+
+  - Maya is the only payment method. Cash on delivery remains only on old orders.
+  - Refunds are done by hand in Maya, then recorded in the admin dashboard.
+  - There is no courier integration. Tracking numbers are typed in and not verified.
+  - J&T Express is the only courier option.
+  - Shipping is one flat fee for every order (SHIPPING_FLAT_FEE).
+  - Trending products are simply the newest ones. They are not based on sales yet.
+  - Each product has one image.
+  - Failed emails are not sent again.
+  - Rate limits are counted per server instance, so they are looser when several
+    instances run. A shared store such as Redis would fix this.
+
+For the reasons behind these choices, see docs/decisions.md.
