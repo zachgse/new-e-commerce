@@ -27,10 +27,13 @@ const envSchema = z.object({
   MAYA_WEBHOOK_ALLOWED_IPS: z.preprocess(emptyToUndefined, z.string().optional()),
   /** Bearer secret for scheduled jobs (/api/cron/*). Unset = cron endpoints return 503. */
   CRON_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
-  /** Transactional email via Resend. Enabled iff RESEND_API_KEY and EMAIL_FROM are both set. */
-  RESEND_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
-  /** Sender, e.g. `Pasabuy <orders@example.com>`. */
-  EMAIL_FROM: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** Transactional email via Gmail SMTP. Enabled iff GMAIL_USER and GMAIL_APP_PASSWORD are both set. */
+  GMAIL_USER: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  /** Google app password (not the account password). Whitespace is stripped: Google shows it in groups. */
+  GMAIL_APP_PASSWORD: z.preprocess(
+    (v) => (typeof v === "string" ? v.replace(/\s+/g, "") || undefined : v),
+    z.string().optional(),
+  ),
   EMAIL_REPLY_TO: z.preprocess(emptyToUndefined, z.string().optional()),
   GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-flash-latest")),

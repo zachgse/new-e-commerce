@@ -125,14 +125,14 @@ describe("notifyOrderEvent", () => {
 
   it("does not throw when the sender throws; logs without the address", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    h.sender!.send.mockRejectedValue(new Error("Resend responded with HTTP 500"));
+    h.sender!.send.mockRejectedValue(new Error("Gmail SMTP send failed (code ECONNECTION)"));
     const o = await seed();
     await expect(notifyOrderEvent(asDb(db), { kind: "paid", orderId: o.id })).resolves.toBeUndefined();
     expect(err).toHaveBeenCalledTimes(1);
     const logged = JSON.stringify(err.mock.calls);
     expect(logged).not.toContain(EMAIL);
     expect(logged).not.toContain("Snapshot Name");
-    expect(logged).toContain("HTTP 500");
+    expect(logged).toContain("ECONNECTION");
   });
 
   it("does not throw when the env is invalid", async () => {

@@ -122,7 +122,7 @@ describe("cancel hook", () => {
 
   it("a throwing sender does not change the cancel result or roll it back", async () => {
     const restore = quiet();
-    h.send.mockRejectedValue(new Error("Resend responded with HTTP 500"));
+    h.send.mockRejectedValue(new Error("Gmail SMTP send failed (code ECONNECTION)"));
     const { o, customer } = await seed({ status: "pending" });
     const r = await cancelOrder(asDb(db), { id: customer.id, role: "customer", status: "active" }, o.id);
     restore();
