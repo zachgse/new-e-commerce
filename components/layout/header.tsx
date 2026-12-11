@@ -9,8 +9,6 @@ import {
   type RefObject,
 } from "react";
 import { usePathname } from "next/navigation";
-import { ShoppingCart } from "lucide-react";
-import { useCart } from "@/lib/cart/cart-provider";
 import { cn } from "@/lib/utils/cn";
 import { SearchForm } from "./header-search";
 import { Logo } from "./logo";
@@ -72,11 +70,11 @@ function useIdleHidden(headerRef: RefObject<HTMLElement | null>) {
  * Fixed top header. Transparent on "/" until 30px of scroll, solid white
  * elsewhere. On mobile it slides away after a short idle period and returns
  * on any scroll/touch/key activity. Reads usePathname/useSearchParams, so render it inside <Suspense>.
- * `account` is a slot so the account area can be a server component.
+ * `account` is a slot so the account area (cart button + login/account menu,
+ * which depend on the session) can be a server component.
  */
 export function Header({ account }: { account: ReactNode }) {
   const pathname = usePathname();
-  const { count, open: openCart } = useCart();
   const scrolled = useSyncExternalStore(subscribeScroll, getScrolled, getServerScrolled);
   const headerRef = useRef<HTMLElement>(null);
   const hidden = useIdleHidden(headerRef);
@@ -108,22 +106,6 @@ export function Header({ account }: { account: ReactNode }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          <button
-            type="button"
-            onClick={openCart}
-            aria-label={count > 0 ? `Open cart, ${count} items` : "Open cart"}
-            className="relative inline-flex size-10 items-center justify-center rounded-md hover:bg-black/10"
-          >
-            <ShoppingCart aria-hidden className="size-5" />
-            {count > 0 ? (
-              <span
-                aria-hidden
-                className="absolute -top-0.5 -right-0.5 flex min-w-5 items-center justify-center rounded-full bg-brand px-1 text-xs font-semibold text-white ring-2 ring-white"
-              >
-                {count > 99 ? "99+" : count}
-              </span>
-            ) : null}
-          </button>
           {account}
         </div>
       </div>

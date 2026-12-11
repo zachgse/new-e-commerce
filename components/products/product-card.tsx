@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { AddToCartButton } from "@/components/cart/add-to-cart-button";
+import { HideForAdmin } from "@/components/auth/hide-for-admin";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { CatalogProduct } from "@/features/products/types";
 import { formatMoney } from "@/lib/domain/money";
 import { cn } from "@/lib/utils/cn";
@@ -43,21 +45,23 @@ export function ProductCard({
         </div>
       </Link>
       {showActions ? (
-        <div className="mt-auto flex flex-col items-start gap-2">
-          <AddToCartButton
-            size="sm"
-            className="w-full"
-            disabled={!product.inStock}
-            item={{
-              productId: product.id,
-              slug: product.slug,
-              name: product.name,
-              image: product.image,
-              unitPriceCents: product.priceCents,
-              maxQuantity: product.stock,
-            }}
-          />
-        </div>
+        <HideForAdmin fallback={<Skeleton className="mt-auto h-8 w-full" />}>
+          <div className="mt-auto flex flex-col items-start gap-2">
+            <AddToCartButton
+              size="sm"
+              className="w-full"
+              disabled={!product.inStock}
+              item={{
+                productId: product.id,
+                slug: product.slug,
+                name: product.name,
+                image: product.image,
+                unitPriceCents: product.priceCents,
+                maxQuantity: product.stock,
+              }}
+            />
+          </div>
+        </HideForAdmin>
       ) : null}
     </article>
   );

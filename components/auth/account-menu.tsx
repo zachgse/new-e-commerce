@@ -82,10 +82,12 @@ export function AccountMenu({ name, isAdmin }: { name: string; isAdmin: boolean 
           className="absolute right-0 z-50 mt-2 w-52 rounded-md border border-line bg-white p-1 shadow-lg"
         >
           <p className="truncate px-3 py-2 text-xs text-ink-muted">Signed in as {name}</p>
-          <Link href="/orders" className={item} onClick={() => setOpen(false)}>
-            <Package aria-hidden className="size-4" />
-            My orders
-          </Link>
+          {!isAdmin ? (
+            <Link href="/orders" className={item} onClick={() => setOpen(false)}>
+              <Package aria-hidden className="size-4" />
+              My orders
+            </Link>
+          ) : null}
           {isAdmin ? (
             <Link href="/admin" className={item} onClick={() => setOpen(false)}>
               <LayoutDashboard aria-hidden className="size-4" />

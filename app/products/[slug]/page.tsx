@@ -5,7 +5,9 @@ import { notFound } from "next/navigation";
 import { ProductGallery } from "@/components/products/product-gallery";
 import { ProductGrid, ProductGridSkeleton } from "@/components/products/product-grid";
 import { PurchasePanel } from "@/components/products/purchase-panel";
+import { HideForAdmin } from "@/components/auth/hide-for-admin";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   getProductBySlug,
   getRelatedProducts,
@@ -70,7 +72,9 @@ async function Detail({ params }: { params: PageProps<"/products/[slug]">["param
           </Link>
           <h1 className="text-3xl font-bold">{product.name}</h1>
           <p className="text-2xl font-semibold text-brand">{formatMoney(product.priceCents)}</p>
-          <PurchasePanel product={product} />
+          <HideForAdmin fallback={<Skeleton className="h-12 w-full max-w-sm" />}>
+            <PurchasePanel product={product} />
+          </HideForAdmin>
           {product.description ? (
             <div className="mt-4 border-t border-line pt-4">
               <h2 className="mb-2 text-lg font-semibold">Description</h2>

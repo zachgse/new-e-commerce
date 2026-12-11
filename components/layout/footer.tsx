@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Mail, MapPin, Phone } from "lucide-react";
+import { HideForAdmin } from "@/components/auth/hide-for-admin";
 import { FacebookIcon, InstagramIcon, TiktokIcon } from "./social-icons";
 
 const SOCIAL = [
@@ -25,11 +26,13 @@ export function Footer() {
                 Shop all products
               </Link>
             </li>
-            <li>
-              <Link href="/orders" className="hover:underline">
-                My account
-              </Link>
-            </li>
+            <HideForAdmin>
+              <li>
+                <Link href="/orders" className="hover:underline">
+                  My account
+                </Link>
+              </li>
+            </HideForAdmin>
           </ul>
         </section>
 
