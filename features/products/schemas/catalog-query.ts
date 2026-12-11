@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-export const CATALOG_PAGE_SIZE = 36;
+/** Divisible by 2, 3, 4 and 6 so every full page fills the grid rows at each breakpoint. */
+export const CATALOG_PAGE_SIZE = 12;
 export const CATALOG_SORTS = ["newest", "price_asc", "price_desc", "name_asc"] as const;
 
 export type CatalogSort = (typeof CATALOG_SORTS)[number];
