@@ -13,12 +13,15 @@ import { runAction, parseInput } from "@/lib/actions/run-action";
 import type { ActionResult } from "@/lib/actions/result";
 import { getEnv } from "@/lib/env";
 import { getPaymentProvider } from "@/features/payments";
+import { formatShippingAddress } from "@/features/locations/format";
+import { resolveBarangay } from "@/features/locations/service";
 import {
   adminCancelOrderSchema,
   cancelOrderSchema,
   createOrderSchema,
   guestLookupSchema,
   orderIdSchema,
+  placeOrderSchema,
   quoteCartSchema,
   resumePaymentSchema,
   updateOrderStatusSchema,
@@ -59,7 +62,8 @@ const RESUME_MAX_PER_ORDER = 10;
 // ------------------------------------------------------------------ customer
 
 /**
- * Place an order. Allowed for guests (anonymous session, D11).
+ * Place an order. The input carries a barangay code + specific address (placeOrderSchema); the
+ * server composes the full address. Allowed for guests (anonymous session, D11).
  * Maya is the only payment method (COD removed for new orders, D4). Nothing is
  * written here: it validates the cart, starts a Maya checkout with signed metadata
  * and returns the payment URL. The order is created only after Maya confirms the payment
@@ -70,7 +74,20 @@ export async function placeOrderAction(
 ): Promise<ActionResult<PlaceOrderActionResult>> {
   return runAction(async () => {
     const user = await requireUser();
-    const parsed = parseInput(createOrderSchema, input);
+    const form = parseInput(placeOrderSchema, input);
+    // The client only sends a barangay code. Names come from the server's own PSGC data and
+    // the composed text is what the order stores (D19, ORD-08, ORD-13).
+    const place = await resolveBarangay(form.shipping.barangayCode);
+    if (!place) {
+      throw new ValidationError("Choose your barangay.", {
+        "shipping.barangayCode": "Choose your barangay.",
+      });
+    }
+    const { name, phone, address } = form.shipping;
+    const parsed = parseInput(createOrderSchema, {
+      ...form,
+      shipping: { name, phone, address: formatShippingAddress(address, place) },
+    });
     const config = { shippingFeeCents: toCents(getEnv().SHIPPING_FLAT_FEE) };
 
     const provider = getPaymentProvider();

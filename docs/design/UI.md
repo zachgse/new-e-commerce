@@ -144,6 +144,7 @@ Route: /checkout
 - Update item quantities.
 - Remove cart items.
 - Validate shipping information.
+- Shipping address (step 2): Region, Province / independent city (grouped as "Provinces" and "Independent cities"), City / municipality and Barangay selects (PSGC, D19), then a "Specific address" textbox (house/unit number, street, building or landmark, postal code). Two columns from `sm`, one on mobile; no region or province is preselected. Each level is disabled until its parent is chosen, and changing a level clears the levels below it. A province-level entry with a single city (e.g. City of Makati) selects that city automatically. Lists load from `/api/locations`; the select shows a loading state, a failed load shows an inline error with a Retry button, and every unselected level shows its own error on Continue. The review step shows the full composed address ("Specific address", then "Brgy. X, City, Province, Region").
 - Redirect to Maya Checkout (payment option "Maya (card / e-wallet)": redirected to Maya to pay securely, order held for 1 hour).
 
 ### 3.5 Order Tracking

@@ -26,6 +26,25 @@ export const shippingSchema = z.object({
     .max(500, "Address is too long."),
 });
 
+/**
+ * Shipping as the checkout form collects it (D19): the barangay (PSGC code) plus the
+ * specific address. The server resolves the code and composes the full address that
+ * `shippingSchema` / `orders.shipping_address` hold, so the composed text stays <= 500.
+ */
+export const checkoutShippingSchema = z.object({
+  name: shippingSchema.shape.name,
+  phone: shippingSchema.shape.phone,
+  barangayCode: z
+    .string("Choose your barangay.")
+    .trim()
+    .regex(/^\d{10}$/, "Choose your barangay."),
+  address: z
+    .string("Enter your house/unit number and street.")
+    .trim()
+    .min(3, "Enter your house/unit number and street.")
+    .max(300, "Specific address is too long (300 characters at most)."),
+});
+
 export const contactEmailSchema = z
   .string()
   .trim()
@@ -36,7 +55,7 @@ export const contactEmailSchema = z
 /** Contact + shipping step of the checkout form. */
 export const checkoutDetailsSchema = z.object({
   contactEmail: contactEmailSchema,
-  shipping: shippingSchema,
+  shipping: checkoutShippingSchema,
   notes: z
     .string()
     .trim()
@@ -55,43 +74,57 @@ const orderLineSchema = z.object({
     .max(MAX_LINE_QUANTITY, `You can order at most ${MAX_LINE_QUANTITY} of one item.`),
 });
 
+const orderFields = {
+  items: z
+    .array(orderLineSchema)
+    .min(1, "Your cart is empty.")
+    .max(MAX_ORDER_LINES, `An order can have at most ${MAX_ORDER_LINES} items.`),
+  contactEmail: contactEmailSchema,
+  notes: z
+    .string()
+    .trim()
+    .max(500, "Notes must be 500 characters or fewer.")
+    .optional()
+    .transform((v) => (v ? v : undefined)),
+  // COD was removed for new orders (2026-12-10, D4); Maya is the only checkout method.
+  paymentMethod: z.literal("maya", "Online payment with Maya is the only available payment method."),
+  idempotencyKey: z.uuid("Invalid checkout attempt id."),
+};
+
+/** Merge duplicate product lines; the merged quantity must stay in range. */
+function mergeOrderLines<T extends { items: { productId: string; quantity: number }[] }>(
+  v: T,
+  ctx: z.core.$RefinementCtx,
+): T {
+  const merged = new Map<string, number>();
+  for (const line of v.items) {
+    merged.set(line.productId, (merged.get(line.productId) ?? 0) + line.quantity);
+  }
+  const items = [...merged].map(([productId, quantity]) => ({ productId, quantity }));
+  for (const line of items) {
+    if (line.quantity > MAX_LINE_QUANTITY) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["items"],
+        message: `You can order at most ${MAX_LINE_QUANTITY} of one item.`,
+      });
+      return z.NEVER;
+    }
+  }
+  return { ...v, items };
+}
+
+/** Service-level input: shipping holds the composed full address. */
 export const createOrderSchema = z
-  .object({
-    items: z
-      .array(orderLineSchema)
-      .min(1, "Your cart is empty.")
-      .max(MAX_ORDER_LINES, `An order can have at most ${MAX_ORDER_LINES} items.`),
-    shipping: shippingSchema,
-    contactEmail: contactEmailSchema,
-    notes: z
-      .string()
-      .trim()
-      .max(500, "Notes must be 500 characters or fewer.")
-      .optional()
-      .transform((v) => (v ? v : undefined)),
-    // COD was removed for new orders (2026-12-10, D4); Maya is the only checkout method.
-    paymentMethod: z.literal("maya", "Online payment with Maya is the only available payment method."),
-    idempotencyKey: z.uuid("Invalid checkout attempt id."),
-  })
-  .transform((v, ctx) => {
-    // Merge duplicate product lines; the merged quantity must stay in range.
-    const merged = new Map<string, number>();
-    for (const line of v.items) {
-      merged.set(line.productId, (merged.get(line.productId) ?? 0) + line.quantity);
-    }
-    const items = [...merged].map(([productId, quantity]) => ({ productId, quantity }));
-    for (const line of items) {
-      if (line.quantity > MAX_LINE_QUANTITY) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["items"],
-          message: `You can order at most ${MAX_LINE_QUANTITY} of one item.`,
-        });
-        return z.NEVER;
-      }
-    }
-    return { ...v, items };
-  });
+  .object({ ...orderFields, shipping: shippingSchema })
+  .transform(mergeOrderLines);
+
+/** What the checkout form posts: shipping has a barangay code + the specific address (D19). */
+export const placeOrderSchema = z
+  .object({ ...orderFields, shipping: checkoutShippingSchema })
+  .transform(mergeOrderLines);
+export type PlaceOrderInput = z.input<typeof placeOrderSchema>;
+
 export type CreateOrderInput = z.input<typeof createOrderSchema>;
 export type ParsedCreateOrder = z.output<typeof createOrderSchema>;
 

@@ -2,11 +2,13 @@
 
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { AddressFields, type AddressSelection } from "./address-fields";
 
-export type CheckoutDetailsState = {
+export type CheckoutDetailsState = AddressSelection & {
   contactEmail: string;
   name: string;
   phone: string;
+  /** Specific address: house/unit, street, landmark, postal code. */
   address: string;
   notes: string;
 };
@@ -62,12 +64,19 @@ export function DetailsStep({
         error={errors.phone}
         onChange={(e) => onChange({ phone: e.target.value })}
       />
+      <AddressFields
+        value={value}
+        errors={errors}
+        disabled={disabled}
+        onChange={onChange}
+      />
       <div className="sm:col-span-2">
         <Textarea
           name="address"
-          label="Delivery address"
-          hint="House/unit, street, barangay, city, province, postal code."
-          autoComplete="street-address"
+          label="Specific address"
+          hint="House/unit number, street, building or landmark, postal code."
+          autoComplete="address-line1"
+          maxLength={300}
           rows={3}
           required
           disabled={disabled}

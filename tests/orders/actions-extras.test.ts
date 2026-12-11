@@ -78,6 +78,15 @@ beforeEach(async () => {
   h.role = "customer";
 });
 
+/** What the checkout form posts (D19): a PSGC barangay code (Tondo I/II, Barangay 1) + specific address. */
+const BARANGAY_CODE = "1380601001";
+function placeInput(items: { productId: string; quantity: number }[], over: Record<string, unknown> = {}) {
+  return orderInput(items, {
+    shipping: { name: "Juan Dela Cruz", phone: "0917 123 4567", barangayCode: BARANGAY_CODE, address: "123 Rizal Street" },
+    ...over,
+  });
+}
+
 async function place({ paymentMethod, ...over }: Record<string, unknown> = {}) {
   const user = await insertUser(db);
   const p = await insertProduct(db, { amount: "25.00", stock: 10 });
@@ -553,7 +562,7 @@ describe("syncMayaPaymentAction (return-path reconciliation)", () => {
 describe("placeOrderAction with Maya: checkout-first, no writes (ORD-11, ORD-13, INV-02)", () => {
   async function input(qty = 2) {
     const p = await insertProduct(db, { amount: "25.00", stock: 10 });
-    return { p, body: orderInput([{ productId: p.id, quantity: qty }], { paymentMethod: "maya" }) };
+    return { p, body: placeInput([{ productId: p.id, quantity: qty }], { paymentMethod: "maya" }) };
   }
   const stockOfProduct = async (id: string) => (await db.select().from(products).where(eq(products.id, id)))[0].stock;
   const rowCounts = () => counts(db);
@@ -657,7 +666,12 @@ describe("placeOrderAction with Maya: checkout-first, no writes (ORD-11, ORD-13,
     const prov = okProvider();
     h.provider = prov;
     const { body } = await input();
-    const existing = await createOrder(asDb(db), user, body, { shippingFeeCents: 0 });
+    const existing = await createOrder(
+      asDb(db),
+      user,
+      orderInput(body.items, { idempotencyKey: body.idempotencyKey }),
+      { shippingFeeCents: 0 },
+    );
     const res = await placeOrderAction(body);
     expect(res).toEqual({ ok: true, data: { redirectUrl: `/checkout/success?order=${existing.orderId}` } });
     expect(prov.createCheckoutSession).not.toHaveBeenCalled();
@@ -682,7 +696,7 @@ describe("placeOrderAction with Maya: checkout-first, no writes (ORD-11, ORD-13,
     const prov = provider(null);
     h.provider = prov;
     const p = await insertProduct(db, { amount: "25.00", stock: 10 });
-    const res = await placeOrderAction(orderInput([{ productId: p.id, quantity: 1 }], { paymentMethod: "cod" }));
+    const res = await placeOrderAction(placeInput([{ productId: p.id, quantity: 1 }], { paymentMethod: "cod" }));
     expect(res).toMatchObject({ ok: false, code: "VALIDATION" });
     expect(prov.createCheckoutSession).not.toHaveBeenCalled();
     expect(await db.select().from(orders)).toHaveLength(0);
@@ -695,6 +709,108 @@ describe("placeOrderAction with Maya: checkout-first, no writes (ORD-11, ORD-13,
     const { body } = await input();
     expect(await placeOrderAction({ ...body, paymentMethod: "stripe" })).toMatchObject({ ok: false, code: "VALIDATION" });
     expect(await db.select().from(orders)).toHaveLength(0);
+  });
+
+  describe("PSGC shipping address (D19, ORD-08, ORD-13)", () => {
+    const withShipping = (body: { items: unknown[] }, shipping: Record<string, unknown>) =>
+      ({ ...body, shipping: { name: "Juan Dela Cruz", phone: "0917 123 4567", ...shipping } }) as never;
+
+    it("signs the SERVER-composed address from the barangay code + specific address", async () => {
+      h.userId = (await insertUser(db)).id;
+      const prov = okProvider();
+      h.provider = prov;
+      const { body } = await input();
+      await placeOrderAction(body);
+      const payload = verifyCheckoutMetadata(prov.createCheckoutSession.mock.calls[0][0].metadata);
+      expect(payload?.ship).toEqual({
+        name: "Juan Dela Cruz",
+        phone: "0917 123 4567",
+        address: "123 Rizal Street\nBarangay 1, Tondo I/II, City of Manila, National Capital Region (NCR)",
+      });
+    });
+
+    it("ignores client-sent place names and a forged place object", async () => {
+      h.userId = (await insertUser(db)).id;
+      const prov = okProvider();
+      h.provider = prov;
+      const { body } = await input();
+      const forged = {
+        ...body,
+        place: { region: "Hacked", province: "Hacked", city: "Hacked", barangay: "Hacked" },
+        shipping: {
+          ...body.shipping,
+          region: "Hacked",
+          province: "Hacked",
+          city: "Hacked",
+          barangay: "Hacked",
+          place: { region: "Hacked", city: "Hacked" },
+        },
+      };
+      expect(await placeOrderAction(forged as never)).toMatchObject({ ok: true });
+      const payload = verifyCheckoutMetadata(prov.createCheckoutSession.mock.calls[0][0].metadata);
+      expect(payload?.ship.address).not.toContain("Hacked");
+      expect(payload?.ship.address).toContain("Tondo I/II");
+    });
+
+    it.each([
+      ["a well-formed but unknown code", "9999999999"],
+      ["a barangay suffix that does not exist in a real city", "1380601999"],
+      ["too short", "138060100"],
+      ["too long", "13806010011"],
+      ["non-numeric", "13806010ab"],
+      ["empty", ""],
+      ["padded text (not a code)", "Barangay 1, Tondo"],
+    ])("rejects %s with fieldErrors[shipping.barangayCode], no checkout and no rows", async (_label, code) => {
+      h.userId = (await insertUser(db)).id;
+      const prov = okProvider();
+      h.provider = prov;
+      const { p, body } = await input();
+      const res = await placeOrderAction(withShipping(body, { barangayCode: code, address: "123 Rizal Street" }));
+      expect(res).toMatchObject({ ok: false, code: "VALIDATION" });
+      expect((res as { fieldErrors?: Record<string, string> }).fieldErrors).toHaveProperty("shipping.barangayCode");
+      expect(prov.createCheckoutSession).not.toHaveBeenCalled();
+      expect(await rowCounts()).toEqual({ orders: 0, items: 0, history: 0 });
+      expect(await stockOfProduct(p.id)).toBe(10);
+    });
+
+    it("rejects a missing or non-string barangay code", async () => {
+      h.userId = (await insertUser(db)).id;
+      const prov = okProvider();
+      h.provider = prov;
+      const { body } = await input();
+      for (const shipping of [{ address: "123 Rizal Street" }, { barangayCode: 1380601001, address: "123 Rizal Street" }]) {
+        const res = await placeOrderAction(withShipping(body, shipping));
+        expect(res).toMatchObject({ ok: false, code: "VALIDATION" });
+        expect((res as { fieldErrors?: Record<string, string> }).fieldErrors).toHaveProperty("shipping.barangayCode");
+      }
+      expect(prov.createCheckoutSession).not.toHaveBeenCalled();
+      expect(await rowCounts()).toEqual({ orders: 0, items: 0, history: 0 });
+    });
+
+    it.each([
+      ["too short", "ab"],
+      ["blank", "   "],
+      ["over 300 characters", "x".repeat(301)],
+    ])("rejects a specific address that is %s with fieldErrors[shipping.address]", async (_label, address) => {
+      h.userId = (await insertUser(db)).id;
+      const prov = okProvider();
+      h.provider = prov;
+      const { body } = await input();
+      const res = await placeOrderAction(withShipping(body, { barangayCode: BARANGAY_CODE, address }));
+      expect(res).toMatchObject({ ok: false, code: "VALIDATION" });
+      expect((res as { fieldErrors?: Record<string, string> }).fieldErrors).toHaveProperty("shipping.address");
+      expect(prov.createCheckoutSession).not.toHaveBeenCalled();
+      expect(await rowCounts()).toEqual({ orders: 0, items: 0, history: 0 });
+    });
+
+    it("accepts a specific address of exactly 300 characters and 3 characters", async () => {
+      h.userId = (await insertUser(db)).id;
+      h.provider = okProvider();
+      const { body } = await input();
+      for (const address of ["x".repeat(300), "1 A"]) {
+        expect(await placeOrderAction(withShipping(body, { barangayCode: BARANGAY_CODE, address }))).toMatchObject({ ok: true });
+      }
+    });
   });
 
   it("requires a session", async () => {

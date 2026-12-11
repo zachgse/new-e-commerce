@@ -15,11 +15,13 @@ import {
   checkoutDetailsSchema,
   parseItemError,
 } from "@/features/orders/schemas";
+import { formatShippingAddress } from "@/features/locations/format";
 import { authClient } from "@/lib/auth/client";
 import { useCart } from "@/lib/cart/cart-provider";
 import type { CartItem } from "@/lib/cart/types";
 import type { PaymentMethod } from "@/lib/domain/constants";
 import { formatPHP } from "@/lib/utils/format";
+import { EMPTY_SELECTION } from "./address-fields";
 import { CartReviewStep, lineProblem, type LineLimit } from "./cart-review-step";
 import { clearAttemptKey, getAttemptKey } from "./checkout-attempt";
 import { CheckoutSteps } from "./checkout-steps";
@@ -44,6 +46,7 @@ const DETAIL_KEYS: Record<string, keyof CheckoutDetailsState> = {
   "shipping.name": "name",
   "shipping.phone": "phone",
   "shipping.address": "address",
+  "shipping.barangayCode": "barangayCode",
   notes: "notes",
 };
 
@@ -99,6 +102,7 @@ export function CheckoutFlow({
     name: prefill.name,
     phone: prefill.phone,
     address: "",
+    ...EMPTY_SELECTION,
     notes: "",
   });
   const [detailErrors, setDetailErrors] = useState<DetailsErrors>({});
@@ -211,17 +215,32 @@ export function CheckoutFlow({
   function validateDetails() {
     const result = checkoutDetailsSchema.safeParse({
       contactEmail: details.contactEmail,
-      shipping: { name: details.name, phone: details.phone, address: details.address },
+      shipping: {
+        name: details.name,
+        phone: details.phone,
+        barangayCode: details.barangayCode,
+        address: details.address,
+      },
       notes: details.notes,
     });
-    if (result.success) {
-      setDetailErrors({});
-      return true;
-    }
     const raw: Record<string, string> = {};
-    for (const issue of result.error.issues) raw[issue.path.join(".")] ??= issue.message;
-    setDetailErrors(toDetailsErrors(raw));
-    return false;
+    if (!result.success) {
+      for (const issue of result.error.issues) raw[issue.path.join(".")] ??= issue.message;
+    }
+    // Every unselected level gets its own message (the schema only knows the barangay code).
+    const levels = [
+      ["regionCode", "Choose your region."],
+      ["provinceCode", "Choose your province or independent city."],
+      ["cityCode", "Choose your city or municipality."],
+      ["barangayCode", "Choose your barangay."],
+    ] as const;
+    const levelErrors: DetailsErrors = {};
+    for (const [key, message] of levels) {
+      if (!details[key]) levelErrors[key] = message;
+    }
+    const errors = { ...toDetailsErrors(raw), ...levelErrors };
+    setDetailErrors(errors);
+    return Object.keys(errors).length === 0;
   }
 
   function next() {
@@ -256,7 +275,12 @@ export function CheckoutFlow({
 
     const payload = {
       items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
-      shipping: { name: details.name, phone: details.phone, address: details.address },
+      shipping: {
+        name: details.name,
+        phone: details.phone,
+        barangayCode: details.barangayCode,
+        address: details.address,
+      },
       contactEmail: details.contactEmail,
       notes: details.notes,
       paymentMethod: method,
@@ -557,7 +581,9 @@ function ReviewStep({
         </div>
         <address className="text-sm not-italic">
           <p className="font-medium">{details.name}</p>
-          <p className="whitespace-pre-line text-ink-muted">{details.address}</p>
+          <p className="whitespace-pre-line text-ink-muted">
+            {details.place ? formatShippingAddress(details.address, details.place) : details.address}
+          </p>
           <p>{details.phone}</p>
           <p className="text-ink-muted">{details.contactEmail}</p>
           {details.notes ? <p className="mt-2">Notes: {details.notes}</p> : null}
