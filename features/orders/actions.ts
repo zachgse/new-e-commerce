@@ -14,6 +14,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import { getEnv } from "@/lib/env";
 import { getPaymentProvider } from "@/features/payments";
 import {
+  adminCancelOrderSchema,
   cancelOrderSchema,
   createOrderSchema,
   guestLookupSchema,
@@ -266,8 +267,15 @@ export async function adminCancelOrderAction(
 ): Promise<ActionResult<CancelOrderResult>> {
   return runAction(async () => {
     const admin = await requireAdmin();
-    const { orderId, reason } = parseInput(cancelOrderSchema, input);
-    const result = await cancelOrder(db, admin, orderId, { reason });
+    const { orderId, reason, expectedStatus, expectedPaymentStatus } = parseInput(
+      adminCancelOrderSchema,
+      input,
+    );
+    const expected =
+      expectedStatus || expectedPaymentStatus
+        ? { status: expectedStatus, paymentStatus: expectedPaymentStatus }
+        : undefined;
+    const result = await cancelOrder(db, admin, orderId, { reason, expected });
     await afterCancel(orderId, result);
     return result;
   });

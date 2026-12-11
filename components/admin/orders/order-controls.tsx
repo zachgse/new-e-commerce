@@ -4,17 +4,14 @@ import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Ban, CreditCard, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { RefundNeededBadge } from "@/components/orders/status-badges";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toaster";
-import {
-  adminCancelOrderAction,
-  updateOrderStatusAction,
-  updatePaymentStatusAction,
-} from "@/features/orders/actions";
+import { updateOrderStatusAction, updatePaymentStatusAction } from "@/features/orders/actions";
+import { CancelOrderModal } from "./cancel-order-modal";
 import { ShipOrderModal } from "./ship-order-modal";
-import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/features/orders/labels";
+import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL, needsRefund } from "@/features/orders/labels";
 import { PAYMENT_STATUS_TRANSITIONS } from "@/features/orders/payment-transitions";
 import {
   ORDER_STATUS_TRANSITIONS,
@@ -95,20 +92,19 @@ export function OrderAdminControls({
     });
   }
 
-  function cancel() {
-    startTransition(async () => {
-      const res = await adminCancelOrderAction({ orderId, reason: note.trim() || undefined });
-      setConfirmCancel(false);
-      if (!res.ok) return fail(res.error);
-      done(res.data.stockRestored ? "Order cancelled and stock restored." : "Order cancelled.");
-    });
-  }
-
   return (
     <section aria-labelledby={`${noteId}-h`} className="rounded-md border border-line p-4 sm:p-5">
-      <h2 id={`${noteId}-h`} className="mb-3 text-base font-semibold">
-        Manage order
-      </h2>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <h2 id={`${noteId}-h`} className="text-base font-semibold">
+          Manage order
+        </h2>
+        {needsRefund(status, paymentStatus) ? <RefundNeededBadge /> : null}
+      </div>
+      {needsRefund(status, paymentStatus) ? (
+        <p className="mb-3 text-sm text-ink-muted">
+          Refund the customer in Maya (or by the original payment method), then set the payment status to Refunded.
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="mb-3 rounded-md border border-danger/30 bg-red-50 px-3 py-2 text-sm text-danger">
           {error}
@@ -212,17 +208,20 @@ export function OrderAdminControls({
         />
       ) : null}
 
-      <ConfirmDialog
-        open={confirmCancel}
-        title="Cancel this order?"
-        description="The order is cancelled for good and cannot be reopened. Reserved stock is returned to the shelves once, even if you retry. Refund any card payment separately."
-        confirmLabel="Cancel order"
-        cancelLabel="Keep order"
-        confirmIcon={<Ban aria-hidden className="size-4" />}
-        loading={pending}
-        onCancel={() => setConfirmCancel(false)}
-        onConfirm={cancel}
-      />
+      {confirmCancel ? (
+        <CancelOrderModal
+          orderId={orderId}
+          orderNumber={orderNumber ?? ""}
+          status={status}
+          paymentStatus={paymentStatus}
+          initialReason={note}
+          onClose={() => setConfirmCancel(false)}
+          onCancelled={() => {
+            setNextStatus("");
+            setNote("");
+          }}
+        />
+      ) : null}
     </section>
   );
 }

@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { PAYMENT_METHOD_LABEL } from "@/features/orders/labels";
+import { PAYMENT_METHOD_LABEL, needsRefund } from "@/features/orders/labels";
 import type { AdminOrderRowDto } from "@/features/orders/types";
 import { formatPHP } from "@/lib/utils/format";
 import { LocalDate } from "@/components/ui/local-date";
-import { OrderStatusBadge, PaymentStatusBadge } from "@/components/orders/status-badges";
+import { OrderStatusBadge, PaymentStatusBadge, RefundNeededBadge } from "@/components/orders/status-badges";
 import { cn } from "@/lib/utils/cn";
 import { OrderRowAction } from "./order-row-action";
 
@@ -59,14 +59,22 @@ export function AdminOrderTable({
                 <OrderStatusBadge status={o.status} />
               </td>
               <td className="px-3 py-2">
-                <PaymentStatusBadge status={o.paymentStatus} />
+                <div className="flex flex-wrap items-center gap-1">
+                  <PaymentStatusBadge status={o.paymentStatus} />
+                  {needsRefund(o.status, o.paymentStatus) ? <RefundNeededBadge /> : null}
+                </div>
               </td>
               {compact ? null : (
                 <td className="px-3 py-2 whitespace-nowrap">{PAYMENT_METHOD_LABEL[o.paymentMethod]}</td>
               )}
               {compact ? null : (
                 <td className="px-3 py-2 whitespace-nowrap">
-                  <OrderRowAction orderId={o.id} orderNumber={o.orderNumber} status={o.status} />
+                  <OrderRowAction
+                    orderId={o.id}
+                    orderNumber={o.orderNumber}
+                    status={o.status}
+                    paymentStatus={o.paymentStatus}
+                  />
                 </td>
               )}
             </tr>

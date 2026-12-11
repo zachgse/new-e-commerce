@@ -105,6 +105,13 @@ export const cancelOrderSchema = z.object({
 });
 export type CancelOrderInput = z.input<typeof cancelOrderSchema>;
 
+/** Admin cancel: also carries the state the admin saw so a stale screen is rejected. */
+export const adminCancelOrderSchema = cancelOrderSchema.extend({
+  expectedStatus: z.enum(ORDER_STATUSES).optional(),
+  expectedPaymentStatus: z.enum(PAYMENT_STATUSES).optional(),
+});
+export type AdminCancelOrderInput = z.input<typeof adminCancelOrderSchema>;
+
 /** Courier tracking number: trimmed, uppercased, 6-30 letters/digits/hyphens (D16). */
 export const trackingNumberSchema = z
   .string("Enter the J&T tracking number.")

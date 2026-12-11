@@ -35,6 +35,11 @@ export const PAYMENT_STATUS_TONE: Record<PaymentStatus, StatusTone> = {
   partially_refunded: "info",
 };
 
+/** A cancelled order whose payment is still `paid` needs a manual refund (INV-06/07). */
+export function needsRefund(status: OrderStatus, paymentStatus: PaymentStatus): boolean {
+  return status === "cancelled" && paymentStatus === "paid";
+}
+
 export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   cod: "Cash on delivery",
   maya: "Maya (card / e-wallet)",

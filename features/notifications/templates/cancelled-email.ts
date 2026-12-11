@@ -24,7 +24,7 @@ export function renderCancelledEmail(
   const button = order.isGuest ? "Find your order" : "View your order";
   const cleanReason = reason?.trim() || null;
   const refund = order.wasPaid
-    ? "Your payment was received, so a refund will be issued to your original payment method."
+    ? "Your refund is being processed. It will go to your original payment method, and you don't need to do anything."
     : null;
   const details: Array<[string, string]> = [["Order", order.orderNumber]];
   if (cleanReason) details.push(["Reason", cleanReason]);
@@ -43,7 +43,7 @@ export function renderCancelledEmail(
 
   const html = shellHtml({
     title: subject,
-    preheader: `Order ${order.orderNumber} was cancelled.`,
+    preheader: `Order ${order.orderNumber} was cancelled.${refund ? " Your refund is being processed." : ""}`,
     ctx,
     body,
     footer: footerText(ctx),

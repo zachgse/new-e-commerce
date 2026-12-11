@@ -37,7 +37,7 @@ export function Modal({
       aria-describedby={description ? descId : undefined}
       onClick={onBackdropClick}
       className={cn(
-        "m-auto max-h-[90dvh] w-[calc(100%-2rem)] flex-col overflow-hidden rounded-lg bg-white p-0 text-black shadow-xl backdrop:bg-black/50 open:flex open:animate-pop-in",
+        "m-auto max-h-[90dvh] w-[calc(100%-2rem)] flex-col overflow-hidden whitespace-normal rounded-lg bg-white p-0 text-black shadow-xl backdrop:bg-black/50 open:flex open:animate-pop-in",
         sizes[size],
         className,
       )}

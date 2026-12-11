@@ -188,6 +188,19 @@ describe("cancelled email (D18 cancelled event)", () => {
     expect(r.text).toMatch(/refund/i);
   });
 
+  it("paid cancellation says the refund is being processed in html, text and preheader", () => {
+    const r = renderCancelledEmail(emailOrder({ wasPaid: true }), EMAIL_CTX);
+    expect(r.html).toContain("Your refund is being processed.");
+    expect(r.text).toContain("Your refund is being processed.");
+    const pre = /<div[^>]*display:\s*none[^>]*>([\s\S]*?)<\/div>/i.exec(r.html);
+    expect(pre?.[1] ?? r.html).toContain("was cancelled. Your refund is being processed.");
+  });
+
+  it("unpaid cancellation mentions no refund anywhere", () => {
+    const r = renderCancelledEmail(emailOrder({ wasPaid: false }), EMAIL_CTX);
+    expect(r.html + r.text + r.subject).not.toMatch(/refund/i);
+  });
+
   it("has no refund line when the order was not paid", () => {
     const r = renderCancelledEmail(emailOrder({ wasPaid: false, paymentStatusLabel: "Unpaid" }), EMAIL_CTX, "Changed mind");
     expect(r.html).not.toMatch(/refund/i);

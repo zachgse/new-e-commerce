@@ -2,34 +2,43 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Ban } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { updateOrderStatusAction } from "@/features/orders/actions";
+import { CancelOrderModal } from "./cancel-order-modal";
 import { ShipOrderModal } from "./ship-order-modal";
 import { ORDER_STATUS_LABEL } from "@/features/orders/labels";
-import { ORDER_STATUS_TRANSITIONS, type OrderStatus } from "@/lib/domain/constants";
+import {
+  ORDER_STATUS_TRANSITIONS,
+  type OrderStatus,
+  type PaymentStatus,
+} from "@/lib/domain/constants";
 
 /**
- * One-click "next status" for a list row. Cancel is intentionally not offered
- * (it keeps its confirm dialog on the detail page). The row's status is sent as
- * `expectedStatus` so a stale row is rejected by the server.
+ * Row actions for the list: a one-click "next status" plus a secondary Cancel
+ * (confirmed in a modal that warns when the customer has paid). The row's
+ * status is sent as `expectedStatus` so a stale row is rejected by the server.
  */
 export function OrderRowAction({
   orderId,
   orderNumber,
   status,
+  paymentStatus,
 }: {
   orderId: string;
   orderNumber: string;
   status: OrderStatus;
+  paymentStatus: PaymentStatus;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [shipping, setShipping] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const next = ORDER_STATUS_TRANSITIONS[status].find((s) => s !== "cancelled");
-  if (!next) {
+  const canCancel = ORDER_STATUS_TRANSITIONS[status].includes("cancelled");
+  if (!next && !canCancel) {
     return (
       <span className="text-ink-muted">
         <span aria-hidden>&mdash;</span>
@@ -37,7 +46,6 @@ export function OrderRowAction({
       </span>
     );
   }
-  const nextLabel = ORDER_STATUS_LABEL[next].toLowerCase();
 
   function advance(target: OrderStatus) {
     startTransition(async () => {
@@ -51,22 +59,47 @@ export function OrderRowAction({
 
   return (
     <>
-      <Button
-        size="sm"
-        loading={pending}
-        disabled={pending}
-        icon={<ArrowRight aria-hidden className="size-4" />}
-        aria-label={`Mark order ${orderNumber} ${nextLabel}`}
-        onClick={() => (next === "shipped" ? setShipping(true) : advance(next))}
-      >
-        Mark {nextLabel}
-      </Button>
+      <div className="flex items-center gap-2">
+        {next ? (
+          <Button
+            size="sm"
+            loading={pending}
+            disabled={pending}
+            icon={<ArrowRight aria-hidden className="size-4" />}
+            aria-label={`Mark order ${orderNumber} ${ORDER_STATUS_LABEL[next].toLowerCase()}`}
+            onClick={() => (next === "shipped" ? setShipping(true) : advance(next))}
+          >
+            Mark {ORDER_STATUS_LABEL[next].toLowerCase()}
+          </Button>
+        ) : null}
+        {canCancel ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            icon={<Ban aria-hidden className="size-4" />}
+            aria-label={`Cancel order ${orderNumber}`}
+            onClick={() => setCancelling(true)}
+          >
+            Cancel
+          </Button>
+        ) : null}
+      </div>
       {shipping ? (
         <ShipOrderModal
           orderId={orderId}
           orderNumber={orderNumber}
           expectedStatus={status}
           onClose={() => setShipping(false)}
+        />
+      ) : null}
+      {cancelling ? (
+        <CancelOrderModal
+          orderId={orderId}
+          orderNumber={orderNumber}
+          status={status}
+          paymentStatus={paymentStatus}
+          onClose={() => setCancelling(false)}
         />
       ) : null}
     </>

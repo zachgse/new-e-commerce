@@ -420,7 +420,7 @@ export async function finalizeMayaCheckout(
       await insertHistory(tx, {
         orderId: order.id,
         status: "cancelled",
-        note: `Payment confirmed by Maya, but ${why}. The order was cancelled and no stock was deducted; an admin must refund the payment.`,
+        note: `Payment confirmed by Maya, but ${why}. The order was cancelled and no stock was deducted; the refund is being processed.`,
         changedBy: null,
         createdAt: new Date(t0 + 1),
       });

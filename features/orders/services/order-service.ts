@@ -356,7 +356,7 @@ async function cancelInternal(
 
     const notes: string[] = [options.reason?.trim() || defaultCancelNote(actor)];
     if (order.paymentStatus === "paid" || order.paymentStatus === "partially_refunded") {
-      notes.push("Payment was already received; an admin must refund it.");
+      notes.push("Payment was already received; the refund is being processed.");
     }
     await insertHistory(tx, {
       orderId,
@@ -579,7 +579,7 @@ export async function markOrderPaidByMaya(
       status: startProcessing ? "processing" : (order.status as OrderStatus),
       note:
         order.status === "cancelled"
-          ? "Payment confirmed by Maya after the order was cancelled; an admin must refund it."
+          ? "Payment confirmed by Maya after the order was cancelled; the refund is being processed."
           : startProcessing
             ? "Payment confirmed by Maya; order is now being processed."
             : "Payment confirmed by Maya.",
